@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<div style="position:relative;display:flex;width:100%;height:100%;border-radius:3px;overflow:hidden">
+  <sc-for list="{{ white }}" as="w" hint-placeholder-count="15">
+    <div data-base="{{ w.base }}" data-press="{{ w.press }}" data-glow="{{ w.glow }}" data-idx="{{ w.idx }}" onPointerDown="{{ press }}" onPointerUp="{{ release }}" onPointerLeave="{{ release }}" style="{{ w.style }}"></div>
+  </sc-for>
+  <sc-for list="{{ black }}" as="b" hint-placeholder-count="10">
+    <div data-base="{{ b.base }}" data-press="{{ b.press }}" data-glow="{{ b.glow }}" data-idx="{{ b.idx }}" onPointerDown="{{ press }}" onPointerUp="{{ release }}" onPointerLeave="{{ release }}" style="{{ b.style }}"></div>
+  </sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:620,&quot;height&quot;:96},&quot;whiteFill&quot;:{&quot;editor&quot;:&quot;color&quot;,&quot;default&quot;:&quot;#f8f5ef&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;whitePress&quot;:{&quot;editor&quot;:&quot;color&quot;,&quot;default&quot;:&quot;#e7d8bd&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;blackFill&quot;:{&quot;editor&quot;:&quot;color&quot;,&quot;default&quot;:&quot;#1a1714&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;blackPress&quot;:{&quot;editor&quot;:&quot;color&quot;,&quot;default&quot;:&quot;#473d31&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;accent&quot;:{&quot;editor&quot;:&quot;color&quot;,&quot;default&quot;:&quot;#e0a96d&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;keyBorder&quot;:{&quot;editor&quot;:&quot;color&quot;,&quot;default&quot;:&quot;rgba(0,0,0,0.16)&quot;,&quot;tsType&quot;:&quot;string&quot;}}">
+class Component extends DCLogic {
+  renderVals() {
+    const wf = this.props.whiteFill || '#f8f5ef';
+    const wp = this.props.whitePress || '#e7d8bd';
+    const bf = this.props.blackFill || '#1a1714';
+    const bp = this.props.blackPress || '#473d31';
+    const accent = this.props.accent || '#e0a96d';
+    const border = this.props.keyBorder || 'rgba(0,0,0,.16)';
+    const N = Math.max(7, Math.round(Number(this.props.whites) || 15));
+    const ww = 100 / N;
+    const whiteSemis = [0, 2, 4, 5, 7, 9, 11];
+    const white = [];
+    for (let i = 0; i < N; i++) {
+      white.push({
+        base: wf, press: wp, glow: accent,
+        idx: Math.floor(i / 7) * 12 + whiteSemis[i % 7],
+        style: {
+          flex: '1 1 0', height: '100%', background: wf,
+          borderRight: '1px solid ' + border,
+          borderRadius: '0 0 4px 4px', cursor: 'pointer',
+          boxShadow: 'inset 0 -7px 9px -7px rgba(0,0,0,.22)',
+          transition: 'transform .04s, box-shadow .08s, background .08s'
+        }
+      });
+    }
+    const bw = ww * 0.62;
+    const black = [];
+    for (let i = 0; i < N - 1; i++) {
+      if ([0, 1, 3, 4, 5].includes(i % 7)) {
+        black.push({
+          base: bf, press: bp, glow: accent,
+          idx: Math.floor(i / 7) * 12 + whiteSemis[i % 7] + 1,
+          style: {
+            position: 'absolute', top: '0', height: '61%', zIndex: 2,
+            left: ((i + 1) * ww - bw / 2).toFixed(3) + '%', width: bw.toFixed(3) + '%',
+            background: bf, borderRadius: '0 0 3px 3px', cursor: 'pointer',
+            boxShadow: '0 3px 4px rgba(0,0,0,.4), inset 0 -3px 5px rgba(255,255,255,.07)',
+            transition: 'transform .04s, box-shadow .08s, background .08s'
+          }
+        });
+      }
+    }
+    const press = (e) => {
+      const el = e.currentTarget;
+      el.style.background = el.dataset.press;
+      el.style.boxShadow = '0 0 16px ' + el.dataset.glow + ', inset 0 0 10px ' + el.dataset.glow;
+      el.style.transform = 'translateY(2px)';
+      if (typeof this.props.onPress === 'function') this.props.onPress(el.dataset.idx);
+    };
+    const release = (e) => {
+      const el = e.currentTarget;
+      el.style.background = el.dataset.base;
+      el.style.boxShadow = '';
+      el.style.transform = 'none';
+      if (typeof this.props.onRelease === 'function') this.props.onRelease(el.dataset.idx);
+    };
+    return { white, black, press, release };
+  }
+}
+</script>
+</body>
+</html>

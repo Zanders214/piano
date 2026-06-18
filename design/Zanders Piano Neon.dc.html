@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <style>*{box-sizing:border-box}body{margin:0}</style>
+</helmet>
+
+<div style="min-width:100%; width:max-content; min-height:100vh; box-sizing:border-box; padding:48px; background:#e7e5df; font-family:'Space Grotesk',system-ui,sans-serif;">
+
+  <div style="margin-bottom:30px;">
+    <div style="font-size:12px; letter-spacing:0.22em; text-transform:uppercase; color:#a39e94; font-weight:600;">Zanders Piano &mdash; neon direction</div>
+    <h1 style="margin:8px 0 6px; font-size:30px; font-weight:600; color:#1c1a16; letter-spacing:-0.01em;">Concert Grand &middot; landscape</h1>
+    <p style="margin:0; max-width:640px; color:#6b675f; font-size:15px; line-height:1.5;">Press the keys to play, blend the Close / Main / Room mics, flip the listening perspective, and shape the tone with the controls on the right.</p>
+  </div>
+
+  <div style="display:flex; gap:48px; align-items:flex-start;">
+
+    <div style="flex:none; width:900px;">
+      <div style="font-size:13px; font-weight:600; color:#57534e; margin-bottom:12px;">Neon &mdash; grand piano</div>
+      <div data-frame data-screen-label="Neon Grand" style="border-radius:16px; padding:24px 26px; background:radial-gradient(120% 90% at 50% -20%, #1a2030 0%, #0a0b12 60%); border:1px solid rgba(255,255,255,0.06); box-shadow:0 18px 50px rgba(0,0,0,0.4); color:#e8ecf3;">
+
+        <!-- header -->
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:20px;">
+          <div style="display:flex; align-items:center; gap:12px;">
+            <div style="font-size:17px; font-weight:600; letter-spacing:-0.01em;">Zanders<span style="color:#5e93ff;">Piano</span></div>
+            <div style="font-size:10px; font-weight:600; letter-spacing:0.14em; color:#5e93ff; background:rgba(94,147,255,0.12); border-radius:20px; padding:4px 11px;">GRAND</div>
+          </div>
+          <div style="display:flex; align-items:center; gap:14px;">
+            <span style="font-size:9px; letter-spacing:0.18em; color:#7e8794; font-family:'JetBrains Mono',monospace;">PRESET</span>
+            <span data-presetname style="font-size:11px; font-weight:600; color:#cfd4dc; min-width:92px;">Concert Grand</span>
+            <div style="display:flex; gap:6px;">
+              <div onClick="{{ selectPreset }}" data-name="Concert Grand" data-bg="rgba(255,255,255,0.05)" data-fg="#8a93a3" data-abg="linear-gradient(90deg,#34d8ff,#8b7bff)" data-afg="#081019" data-aglow="0 0 16px rgba(94,147,255,0.45)" style="padding:7px 13px; border-radius:8px; font-size:10px; font-weight:600; cursor:pointer; background:linear-gradient(90deg,#34d8ff,#8b7bff); color:#081019; box-shadow:0 0 16px rgba(94,147,255,0.45);">Concert</div>
+              <div onClick="{{ selectPreset }}" data-name="Felt Intimate" data-bg="rgba(255,255,255,0.05)" data-fg="#8a93a3" data-abg="linear-gradient(90deg,#34d8ff,#8b7bff)" data-afg="#081019" data-aglow="0 0 16px rgba(94,147,255,0.45)" style="padding:7px 13px; border-radius:8px; font-size:10px; font-weight:600; cursor:pointer; background:rgba(255,255,255,0.05); color:#8a93a3;">Felt</div>
+              <div onClick="{{ selectPreset }}" data-name="Pop Upright" data-bg="rgba(255,255,255,0.05)" data-fg="#8a93a3" data-abg="linear-gradient(90deg,#34d8ff,#8b7bff)" data-afg="#081019" data-aglow="0 0 16px rgba(94,147,255,0.45)" style="padding:7px 13px; border-radius:8px; font-size:10px; font-weight:600; cursor:pointer; background:rgba(255,255,255,0.05); color:#8a93a3;">Pop</div>
+              <div onClick="{{ selectPreset }}" data-name="Cinematic" data-bg="rgba(255,255,255,0.05)" data-fg="#8a93a3" data-abg="linear-gradient(90deg,#34d8ff,#8b7bff)" data-afg="#081019" data-aglow="0 0 16px rgba(94,147,255,0.45)" style="padding:7px 13px; border-radius:8px; font-size:10px; font-weight:600; cursor:pointer; background:rgba(255,255,255,0.05); color:#8a93a3;">Cinematic</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- main row -->
+        <div style="display:flex; gap:26px; align-items:stretch;">
+
+          <!-- left: hero + output -->
+          <div style="flex:1.25; display:flex; flex-direction:column;">
+            <div style="flex:1; min-height:0; display:flex; flex-direction:column;">
+              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:18px;">
+                <div style="display:flex; align-items:baseline; gap:10px;">
+                  <span style="font-size:11px; font-weight:600; letter-spacing:0.16em; color:#cfd4dc;">MIC BLEND</span>
+                  <span style="font-family:'JetBrains Mono',monospace; font-size:9px; letter-spacing:0.14em; color:#7e8794;">STEREO <span style="color:#cfd4dc;">{{ stereoPct }}</span></span>
+                </div>
+                <div onClick="{{ togglePersp }}" title="Flip listening perspective" style="display:flex; align-items:center; gap:6px; cursor:pointer; user-select:none; font-family:'JetBrains Mono',monospace; font-size:9px; letter-spacing:0.14em; color:#cfd4dc; background:rgba(255,255,255,0.05); border:1px solid rgba(94,147,255,0.3); border-radius:7px; padding:5px 10px;">
+                  <span style="color:#7e8794;">VIEW</span>{{ perspLabel }}
+                  <span style="font-size:11px; color:#5e93ff;">&#8645;</span>
+                </div>
+              </div>
+              <div style="flex:1; display:flex; align-items:center; justify-content:space-around; gap:14px;">
+                <sc-for list="{{ mics }}" as="m" hint-placeholder-count="3">
+                  <div style="display:flex; flex-direction:column; align-items:center; gap:12px;">
+                    <div onPointerDown="{{ m.drag }}" title="Drag up / down to set level" style="width:104px; height:104px; cursor:ns-resize; touch-action:none;">
+                      <svg viewBox="0 0 80 80" style="width:100%; height:100%; overflow:visible; transform:rotate(135deg);">
+                        <circle cx="40" cy="40" r="28" fill="rgba(8,11,18,0.6)" stroke="{{ m.track }}" stroke-width="4" stroke-linecap="round" stroke-dasharray="{{ m.trackDash }}"></circle>
+                        <circle cx="40" cy="40" r="28" fill="none" stroke="{{ m.col }}" stroke-width="4" stroke-linecap="round" stroke-dasharray="{{ m.dashK }}" style="{{ m.glow }}"></circle>
+                        <circle cx="40" cy="40" r="{{ m.dotRK }}" fill="{{ m.col }}" style="{{ m.glow }}"></circle>
+                      </svg>
+                    </div>
+                    <div style="text-align:center;">
+                      <div style="font-size:11px; font-weight:600; letter-spacing:0.12em; color:#cfd4dc;">{{ m.label }}</div>
+                      <div style="font-family:'JetBrains Mono',monospace; font-size:11px; color:{{ m.col }}; margin-top:3px;">{{ m.pct }}</div>
+                    </div>
+                  </div>
+                </sc-for>
+              </div>
+            </div>
+            <div style="margin-top:14px;">
+              <div onClick="{{ toggleMono }}" style="display:flex; align-items:center; gap:8px; cursor:pointer; user-select:none; margin-bottom:10px; width:max-content;">
+                <span style="width:15px; height:15px; border-radius:4px; display:flex; align-items:center; justify-content:center; background:{{ monoBoxBg }}; border:1.5px solid {{ monoBoxBorder }}; box-shadow:{{ monoBoxGlow }};">
+                  <svg viewBox="0 0 12 12" width="9" height="9" style="display:{{ monoCheckDisplay }};"><path d="M2 6.5 L5 9 L10 3" fill="none" stroke="#081019" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+                </span>
+                <span style="font-size:10px; letter-spacing:0.12em; font-weight:600; color:{{ monoLabelColor }};">MONO</span>
+              </div>
+              <div style="display:flex; justify-content:space-between; font-size:10px; color:#7e8794; margin-bottom:8px;"><span style="letter-spacing:0.1em;">STEREO IMAGE</span><span style="font-family:'JetBrains Mono',monospace; color:#cfd4dc;">{{ stereoPct }}</span></div>
+              <div style="position:relative; height:10px; border-radius:5px; background:rgba(255,255,255,0.07); overflow:hidden; opacity:{{ fieldOpacity }};">
+                <div style="position:absolute; top:0; bottom:0; left:{{ spreadL }}; width:{{ spreadW }}; border-radius:5px; background:{{ fieldFill }}; box-shadow:0 0 8px rgba(94,147,255,0.45); transition:left .12s, width .12s;"></div>
+                <div style="position:absolute; top:0; bottom:0; left:50%; width:1px; background:rgba(255,255,255,0.25);"></div>
+              </div>
+              <div style="display:flex; justify-content:space-between; font-family:'JetBrains Mono',monospace; font-size:8px; letter-spacing:0.1em; color:#5b6470; margin-top:5px;"><span>{{ chL }}</span><span>{{ chR }}</span></div>
+            </div>
+            <div style="margin-top:16px;">
+              <div style="display:flex; justify-content:space-between; font-size:10px; color:#7e8794; margin-bottom:8px;"><span style="letter-spacing:0.1em;">OUTPUT</span><span style="font-family:'JetBrains Mono',monospace; color:#cfd4dc;">{{ resDb }}</span></div>
+              <div style="position:relative; height:6px; border-radius:3px; background:rgba(255,255,255,0.1); overflow:hidden;">
+                <div style="position:absolute; left:0; top:0; bottom:0; width:{{ resW }}; border-radius:3px; background:linear-gradient(90deg,#34d8ff,#8b7bff,#ff5fa8,#ffc24b); box-shadow:0 0 8px rgba(255,130,90,0.4);"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- right: sustain + voicing + sliders -->
+          <div style="flex:1; display:flex; flex-direction:column;">
+
+            <div onClick="{{ toggleSustain }}" style="height:48px; border-radius:12px; display:flex; align-items:center; justify-content:center; gap:9px; cursor:pointer; user-select:none; font-weight:700; letter-spacing:0.16em; font-size:14px; transition:all .15s; background:{{ susBg }}; color:{{ susFg }}; box-shadow:{{ susShadow }}; border:1px solid {{ susBorder }};">
+              <span style="width:9px; height:9px; border-radius:2px; background:{{ susFg }}; box-shadow:0 0 8px {{ susGlow }};"></span>
+              {{ susLabel }}
+            </div>
+
+            <div style="margin-top:18px;">
+              <div style="display:flex; justify-content:space-between; font-size:10px; color:#7e8794; margin-bottom:9px;">
+                <span style="letter-spacing:0.1em;">VOICING</span>
+                <span style="font-family:'JetBrains Mono',monospace; color:#ffc24b;">{{ voiceLabel }}</span>
+              </div>
+              <div style="position:relative; display:flex; align-items:flex-end; gap:2px; height:60px;">
+                <sc-for list="{{ bars }}" as="bar" hint-placeholder-count="40">
+                  <div style="flex:1; height:{{ bar.h }}; background:{{ bar.col }}; border-radius:2px 2px 0 0; opacity:{{ bar.op }};"></div>
+                </sc-for>
+              </div>
+            </div>
+
+            <div style="margin-top:18px; padding-top:18px; border-top:1px solid rgba(255,255,255,0.06); display:grid; grid-template-columns:1fr 1fr; gap:14px 22px;">
+              <sc-for list="{{ sliders }}" as="s" hint-placeholder-count="6">
+                <div>
+                  <div style="display:flex; justify-content:space-between; font-size:10px; margin-bottom:8px;"><span style="color:#7e8794; letter-spacing:0.08em;">{{ s.label }}</span><span style="font-family:'JetBrains Mono',monospace; color:#cfd4dc;">{{ s.val }}</span></div>
+                  <div onPointerDown="{{ s.drag }}" style="position:relative; height:18px; display:flex; align-items:center; cursor:ew-resize; touch-action:none;">
+                    <div style="position:absolute; left:0; right:0; height:4px; border-radius:2px; background:rgba(255,255,255,0.1);"></div>
+                    <div style="position:absolute; left:0; height:4px; width:{{ s.w }}; border-radius:2px; background:{{ s.grad }};"></div>
+                    <div style="position:absolute; left:{{ s.w }}; width:13px; height:13px; border-radius:50%; background:#e8ecf3; box-shadow:0 1px 4px rgba(0,0,0,0.5); transform:translateX(-50%);"></div>
+                  </div>
+                </div>
+              </sc-for>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- keyboard -->
+        <div style="margin-top:22px; padding-top:18px; border-top:1px solid rgba(255,255,255,0.06);">
+          <div style="font-size:9px; letter-spacing:0.18em; color:#7e8794; font-family:'JetBrains Mono',monospace; margin-bottom:10px;">C2 &mdash; C5</div>
+          <div style="height:96px;"><dc-import name="Keyboard" whites="21" white-fill="#e9edf1" white-press="#bdeeff" black-fill="#11151b" black-press="#1f6f8f" accent="#34d8ff" key-border="rgba(0,0,0,0.35)" on-press="{{ heroPress }}" on-release="{{ heroRelease }}" style="display:block;height:96px;width:100%" hint-size="100%,100%"></dc-import></div>
+        </div>
+
+      </div>
+    </div>
+
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{}">
+class Component extends DCLogic {
+  PRESETS = {
+    'Concert Grand': { reverb: .55, tone: .6, dynamics: .7, pedal: .35, key: .25, micClose: .35, micMain: .85, micRoom: .45 },
+    'Felt Intimate': { reverb: .4, tone: .3, dynamics: .5, pedal: .2, key: .15, micClose: .7, micMain: .5, micRoom: .2 },
+    'Pop Upright': { reverb: .3, tone: .72, dynamics: .55, pedal: .3, key: .4, micClose: .8, micMain: .55, micRoom: .15 },
+    'Cinematic': { reverb: .82, tone: .5, dynamics: .82, pedal: .5, key: .3, micClose: .25, micMain: .6, micRoom: .9 }
+  };
+  state = { sustain: false, persp: 'player', mono: false };
+  cur = null; targets = null; t = 0; last = 0;
+  voices = new Map(); // noteIdx -> { amp, held }
+  heroPress = (idx) => { this.voices.set(Number(idx), { amp: 1, held: true }); };
+  heroRelease = (idx) => { const v = this.voices.get(Number(idx)); if (v) v.held = false; };
+  togglePersp = () => this.setState(s => ({ persp: s.persp === 'player' ? 'audience' : 'player' }));
+  toggleMono = () => this.setState(s => ({ mono: !s.mono }));
+  dragMic = (key) => (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const startY = e.clientY, start = this.cur[key] != null ? this.cur[key] : 0.4;
+    const move = (ev) => { const nv = Math.min(1, Math.max(0, start + (startY - ev.clientY) * 0.005)); this.cur[key] = nv; this.targets[key] = nv; };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  };
+
+  componentDidMount() {
+    this.cur = Object.assign({}, this.PRESETS['Concert Grand']);
+    this.targets = Object.assign({}, this.cur);
+    this.last = performance.now();
+    this.raf = requestAnimationFrame(this.tick);
+  }
+  componentWillUnmount() { cancelAnimationFrame(this.raf); }
+
+  tick = (now) => {
+    const dt = Math.min(0.05, (now - this.last) / 1000);
+    this.last = now; this.t += dt;
+    for (const k in this.targets) {
+      const d = this.targets[k] - this.cur[k];
+      if (Math.abs(d) > 0.001) this.cur[k] += d * Math.min(1, dt * 8);
+      else this.cur[k] = this.targets[k];
+    }
+    // note envelopes: held notes decay slowly, released notes ring out (pedal down) or damp fast
+    const sus = this.state.sustain;
+    for (const [n, v] of this.voices) {
+      const k = v.held ? 0.45 : (sus ? 0.7 : 7.5);
+      v.amp *= Math.exp(-k * dt);
+      if (v.amp < 0.012) this.voices.delete(n);
+    }
+    this.forceUpdate();
+    this.raf = requestAnimationFrame(this.tick);
+  };
+
+  toggleSustain = () => this.setState(s => ({ sustain: !s.sustain }));
+
+  dragSlider = (key) => (e) => {
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const set = (ev) => {
+      const n = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
+      this.cur[key] = n; this.targets[key] = n;
+    };
+    set(e);
+    const move = (ev) => set(ev);
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  };
+
+  selectPreset = (e) => {
+    const chip = e.currentTarget, row = chip.parentElement;
+    [...row.children].forEach(c => { c.style.background = c.dataset.bg; c.style.color = c.dataset.fg; c.style.boxShadow = 'none'; });
+    chip.style.background = chip.dataset.abg; chip.style.color = chip.dataset.afg; chip.style.boxShadow = chip.dataset.aglow;
+    const name = chip.dataset.name;
+    if (this.PRESETS[name]) this.targets = Object.assign({}, this.PRESETS[name]);
+    const frame = chip.closest('[data-frame]');
+    const nm = frame && frame.querySelector('[data-presetname]');
+    if (nm) nm.textContent = name;
+  };
+
+  toRgb = (c) => [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
+  mix2 = (c1, c2, t) => { const p = this.toRgb(c1), q = this.toRgb(c2); return 'rgb(' + Math.round(p[0] + (q[0] - p[0]) * t) + ',' + Math.round(p[1] + (q[1] - p[1]) * t) + ',' + Math.round(p[2] + (q[2] - p[2]) * t) + ')'; };
+  spectrum = (x) => x < 0.4 ? this.mix2('#34d8ff', '#8b7bff', x / 0.4) : x < 0.7 ? this.mix2('#8b7bff', '#ff5fa8', (x - 0.4) / 0.3) : this.mix2('#ff5fa8', '#ffc24b', (x - 0.7) / 0.3);
+
+  renderVals() {
+    const cur = this.cur || this.PRESETS['Concert Grand'];
+    const sus = this.state.sustain;
+    const tone = cur.tone, dyn = cur.dynamics;
+
+    // live voice energy
+    let total = 0;
+    this.voices.forEach(v => total += v.amp);
+    const energy = Math.min(1, total);
+    const noteAmp = (n) => { const v = this.voices.get(n); return v ? v.amp : 0; };
+    const susFloor = sus ? 0.12 : 0;
+
+    const N = 40, bars = [];
+    for (let i = 0; i < N; i++) {
+      const u = i / (N - 1);
+      const tilt = (1 - tone) * (1 - u) + tone * u;
+      const env = 0.22 + 0.78 * tilt;
+      const wob = 0.5 + 0.5 * Math.sin(this.t * 3 + i * 0.5);
+      let h = 6 + env * wob * 88 * (0.6 + 0.4 * dyn) * (0.68 + 0.7 * energy) * (sus ? 1.08 : 1);
+      h = Math.min(98, h);
+      bars.push({ h: h.toFixed(1) + '%', col: this.spectrum(u), op: (0.5 + 0.5 * wob).toFixed(2) });
+    }
+
+    // strings: each rings + decays with its mapped note's envelope (resonance trail)
+    const ST = 18, strings = [];
+    const stringLvl = new Array(ST).fill(0);
+    this.voices.forEach((v, n) => { const si = Math.round(n / 35 * (ST - 1)); stringLvl[si] = Math.min(1, stringLvl[si] + v.amp); });
+    for (let i = 0; i < ST; i++) {
+      const u = i / (ST - 1);
+      const col = this.spectrum(u);
+      const x = 40 + u * 182;
+      const lvl = Math.max(stringLvl[i], susFloor * 0.55);
+      const idle = (0.26 + 0.13 * Math.abs(Math.sin(this.t * 1.6 + i * 0.6))) * (sus ? 1.2 : 1);
+      const op = Math.min(1, idle * 0.65 + lvl * 0.9);
+      const wob = stringLvl[i] * Math.sin(this.t * 46 + i) * 3.4;
+      const sw = 1.2 + lvl * 2.6;
+      strings.push({
+        x: x.toFixed(1), x2: (x + wob).toFixed(2), top: (38 + u * 60).toFixed(1),
+        col, op: op.toFixed(2), sw: sw.toFixed(2),
+        style: lvl > 0.05 ? { filter: 'drop-shadow(0 0 ' + (2 + lvl * 8).toFixed(1) + 'px ' + col + ')' } : {}
+      });
+    }
+
+    // hero keyboard keys glow by their note's voice level (fade out = trail)
+    const whiteSemis = [0, 2, 4, 5, 7, 9, 11];
+    const HN = 21, hww = 162 / HN;
+    const heroWhite = [], heroBlack = [];
+    for (let i = 0; i < HN; i++) {
+      const idx = Math.floor(i / 7) * 12 + whiteSemis[i % 7];
+      const lvl = Math.max(noteAmp(idx), susFloor * 0.5);
+      heroWhite.push({
+        x: (32 + i * hww).toFixed(2), w: (hww - 0.7).toFixed(2),
+        fill: this.mix2('#243043', '#34d8ff', Math.min(1, lvl)),
+        style: lvl > 0.05 ? { filter: 'drop-shadow(0 0 ' + (3 + lvl * 6).toFixed(1) + 'px #34d8ff)' } : {}
+      });
+      if ([0, 1, 3, 4, 5].includes(i % 7) && i < HN - 1) {
+        const bidx = idx + 1, bw = hww * 0.58;
+        const blv = Math.max(noteAmp(bidx), susFloor * 0.5);
+        heroBlack.push({
+          x: (32 + (i + 1) * hww - bw / 2).toFixed(2), w: bw.toFixed(2),
+          fill: this.mix2('#0a0e16', '#8b7bff', Math.min(1, blv)),
+          style: blv > 0.05 ? { filter: 'drop-shadow(0 0 ' + (3 + blv * 6).toFixed(1) + 'px #8b7bff)' } : {}
+        });
+      }
+    }
+
+    const res = Math.min(0.97, 0.03 + energy * 0.85 + (sus ? 0.05 : 0));
+    const resW = (res * 100).toFixed(1) + '%';
+    const voiceCount = this.voices.size;
+
+    // mic / perspective stage
+    const persp = this.state.persp;
+    const flip = persp === 'audience';
+    const micDefs = [
+      { key: 'micClose', label: 'CLOSE', col: '#34d8ff', x: 100, y: 113 },
+      { key: 'micMain', label: 'MAIN', col: '#8b7bff', x: 176, y: 70 },
+      { key: 'micRoom', label: 'ROOM', col: '#ff5fa8', x: 252, y: 44 }
+    ];
+    const RK = 28, CIRCK = 2 * Math.PI * RK * 0.75; // 270deg arc
+    const mono = this.state.mono;
+    const mics = micDefs.map(m => {
+      const lvl = cur[m.key] != null ? cur[m.key] : 0.4;
+      const vcol = mono ? '#8a93a3' : m.col;
+      return {
+        label: m.label, col: vcol, pct: Math.round(lvl * 100) + '%',
+        dashK: (lvl * CIRCK).toFixed(2) + ' ' + (2 * Math.PI * RK).toFixed(2),
+        trackDash: CIRCK.toFixed(2) + ' ' + (2 * Math.PI * RK).toFixed(2),
+        dotRK: (4 + lvl * 5).toFixed(2),
+        track: 'rgba(255,255,255,0.12)',
+        glow: { filter: 'drop-shadow(0 0 ' + (mono ? 2.5 : (3 + lvl * 9)).toFixed(1) + 'px ' + vcol + ')' },
+        drag: this.dragMic(m.key)
+      };
+    });
+    const close = cur.micClose != null ? cur.micClose : 0, main = cur.micMain != null ? cur.micMain : 0, room = cur.micRoom != null ? cur.micRoom : 0;
+    const msum = close + main + room || 1;
+    const stereoW = (close * 0.18 + main * 0.62 + room * 1.0) / msum; // 0..1
+    const spread = (8 + stereoW * 38).toFixed(1); // half-width % of field
+    const pianoTransform = flip ? 'translate(308,0) scale(-1,1)' : '';
+
+    const defs = [['reverb', 'REVERB', 't'], ['tone', 'TONE', 't'], ['dynamics', 'DYNAMICS', 't'], ['pedal', 'PEDAL NOISE', 'c'], ['key', 'KEY NOISE', 'c']];
+    const gT = 'linear-gradient(90deg,#34d8ff,#8b7bff)', gC = 'linear-gradient(90deg,#ff5fa8,#ffc24b)';
+    const sliders = defs.map(([k, label, grp]) => ({
+      label, val: Math.round(cur[k] * 100) + '%', w: (cur[k] * 100).toFixed(1) + '%',
+      grad: grp === 't' ? gT : gC, drag: this.dragSlider(k)
+    }));
+
+    return {
+      strings, bars, heroWhite, heroBlack, sliders,
+      heroPress: this.heroPress, heroRelease: this.heroRelease,
+      resW, resDb: (-42 + res * 42).toFixed(1) + ' dB',
+      voiceCount, damperLabel: sus ? 'LIFTED' : 'DOWN', damperColor: sus ? '#a9a0ff' : '#5b6470',
+      mics, pianoTransform,
+      stereoPct: this.state.mono ? 'MONO' : Math.round(stereoW * 100) + '%',
+      spreadL: this.state.mono ? '49.2%' : (50 - spread) + '%',
+      spreadW: this.state.mono ? '1.6%' : (spread * 2) + '%',
+      fieldFill: this.state.mono ? '#7e8794' : 'linear-gradient(90deg,#34d8ff,#8b7bff,#ff5fa8)',
+      fieldOpacity: this.state.mono ? 0.55 : 1,
+      monoBoxBg: this.state.mono ? '#5e93ff' : 'transparent',
+      monoBoxBorder: this.state.mono ? '#5e93ff' : 'rgba(255,255,255,0.25)',
+      monoBoxGlow: this.state.mono ? '0 0 10px rgba(94,147,255,0.6)' : 'none',
+      monoCheckDisplay: this.state.mono ? 'block' : 'none',
+      monoLabelColor: this.state.mono ? '#cfd4dc' : '#7e8794',
+      toggleMono: this.toggleMono,
+      perspLabel: flip ? 'AUDIENCE' : 'PLAYER',
+      listenerY: flip ? 9 : 170, listenerLabel: flip ? 'AUDIENCE' : 'PLAYER',
+      listenerArrow: flip ? 'M154 16 L150 8 L158 8 Z' : 'M154 163 L150 171 L158 171 Z',
+      chL: flip ? 'R' : 'L', chR: flip ? 'L' : 'R',
+      togglePersp: this.togglePersp,
+      voiceLabel: tone < 0.34 ? 'WARM' : tone > 0.66 ? 'BRIGHT' : 'NEUTRAL',
+      heroGlow: sus ? 'drop-shadow(0 0 9px rgba(110,140,255,0.55))' : 'drop-shadow(0 0 4px rgba(110,140,255,0.22))',
+      toggleSustain: this.toggleSustain,
+      selectPreset: this.selectPreset,
+      susBg: sus ? 'linear-gradient(180deg,#5e93ff,#8b7bff)' : 'rgba(255,255,255,0.06)',
+      susFg: sus ? '#fff' : '#e8ecf3',
+      susShadow: sus ? '0 0 22px rgba(94,147,255,0.5), inset 0 1px 0 rgba(255,255,255,0.3)' : 'inset 0 1px 0 rgba(255,255,255,0.06)',
+      susBorder: sus ? 'rgba(150,170,255,0.6)' : 'rgba(255,255,255,0.12)',
+      susGlow: sus ? '#fff' : 'rgba(94,147,255,0.8)',
+      susLabel: sus ? 'PEDAL DOWN' : 'SUSTAIN'
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,425 @@
+#pragma once
+
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_dsp/juce_dsp.h>
+#include "PianoVoice.h"
+#include "SampleLibrary.h"
+#include <atomic>
+#include <array>
+#include <cmath>
+
+/**
+    PianoEngine
+
+    The polyphonic synthesis/sampling core, deliberately free of any host/plugin
+    or GUI plumbing so it can be unit-tested headless and reused on its own
+    (mirrors TapeStopEngine's design).
+
+    Signal flow per block:
+        active voices -> note-panned stereo "dry" bus (+ pedal/key noise)
+        -> mic blend  (stereo width + level derived from the 3 mic knobs)
+        -> reverb     (shared; size/wet from the reverb knob + room-mic bias)
+        -> tone tilt  (high-shelf brightness from the tone knob)
+        -> mono sum   (optional)
+        -> perspective swap (optional L/R flip)
+        -> output     + publish UI telemetry (level, per-note amps, FFT bins)
+
+    Every parameter is smoothed so preset jumps glide instead of clicking. All
+    buffers/voices are allocated in prepare(); process() makes no allocations and
+    is noexcept. Live UI state is published once per block through std::atomic
+    (read lock-free by the editor's 60 Hz timer).
+*/
+class PianoEngine
+{
+public:
+    enum class Perspective { Player, Audience };
+
+    struct Params
+    {
+        float reverb = 0.55f, tone = 0.60f, dynamics = 0.70f;
+        float pedalNoise = 0.35f, keyNoise = 0.25f;
+        float micClose = 0.35f, micMain = 0.85f, micRoom = 0.45f;
+        bool  mono = false;
+        Perspective perspective = Perspective::Player;
+    };
+
+    static constexpr int kMaxVoices = 48;
+    static constexpr int kNumBins   = 40;
+
+    // Per-mic stereo-width weights. Shared with the editor (which shows the
+    // derived width) so the two can never drift apart.
+    static constexpr float kWClose = 0.18f, kWMain = 0.62f, kWRoom = 1.0f;
+
+    /** The 0..1 stereo width the mic blend produces — also what the UI displays. */
+    static float stereoWidth (float c, float m, float r) noexcept
+    {
+        const float s = c + m + r;
+        return s > 1.0e-4f ? (c * kWClose + m * kWMain + r * kWRoom) / s : 0.5f;
+    }
+
+    PianoEngine()
+    {
+        for (int i = 0; i < kFftSize; ++i)
+            window[(size_t) i] = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / (float) (kFftSize - 1));
+
+        for (auto& a : noteLevels) a.store (0.0f, std::memory_order_relaxed);
+        for (auto& a : spectrum)   a.store (0.0f, std::memory_order_relaxed);
+    }
+
+    void prepare (double sampleRate, int numChannels, int maxBlockSize)
+    {
+        sr = sampleRate;
+        numOut = juce::jmax (1, numChannels);
+
+        for (auto& v : voices) v.prepare (sampleRate);
+
+        const double ramp = 0.04;   // 40 ms parameter glide
+        smReverb.reset (sr, ramp);   smTone.reset (sr, ramp);
+        smMicClose.reset (sr, ramp); smMicMain.reset (sr, ramp); smMicRoom.reset (sr, ramp);
+        smMono.reset (sr, 0.02);
+
+        smReverb.setCurrentAndTargetValue (0.55f);
+        smTone.setCurrentAndTargetValue (0.60f);
+        smMicClose.setCurrentAndTargetValue (0.35f);
+        smMicMain.setCurrentAndTargetValue (0.85f);
+        smMicRoom.setCurrentAndTargetValue (0.45f);
+        smMono.setCurrentAndTargetValue (0.0f);
+
+        dryBus.setSize (2, juce::jmax (1, maxBlockSize));
+        reverb.setSampleRate (sr);
+        reverb.reset();
+        toneL.reset(); toneR.reset();
+
+        fifoIndex = 0;
+        outLevelDb.store (-100.0f, std::memory_order_relaxed);
+        reset();
+    }
+
+    void reset() noexcept
+    {
+        for (auto& v : voices) v.reset();
+        reverb.reset();
+        toneL.reset(); toneR.reset();
+        for (auto& a : noteLevels) a.store (0.0f, std::memory_order_relaxed);
+    }
+
+    // ---- control events (audio thread, from processBlock) --------------------
+    void noteOn (int midiNote, float velocity01) noexcept
+    {
+        auto& v = allocateVoice();
+        const float bright = juce::jmap (curTone, 0.0f, 1.0f, 0.6f, 1.4f);
+        v.start (midiNote, velocity01, curDynamics, bright, sustainHeld, sampleSource.load (std::memory_order_relaxed));
+    }
+
+    void noteOff (int midiNote) noexcept
+    {
+        for (auto& v : voices)
+            if (v.isActive() && v.currentNote() == midiNote)
+                v.release();
+        triggerKeyNoise();
+    }
+
+    void setSustain (bool held) noexcept
+    {
+        if (held != sustainHeld)
+            triggerPedalNoise();
+        sustainHeld = held;
+        for (auto& v : voices)
+            v.setSustain (held);
+    }
+
+    void allNotesOff() noexcept
+    {
+        for (auto& v : voices)
+            if (v.isActive())
+                v.release();
+    }
+
+    void setParams (const Params& p) noexcept
+    {
+        smReverb.setTargetValue (p.reverb);
+        smTone.setTargetValue (p.tone);
+        smMicClose.setTargetValue (p.micClose);
+        smMicMain.setTargetValue (p.micMain);
+        smMicRoom.setTargetValue (p.micRoom);
+        smMono.setTargetValue (p.mono ? 1.0f : 0.0f);
+        curTone     = p.tone;
+        curDynamics = p.dynamics;
+        curPedalNoise = p.pedalNoise;
+        curKeyNoise = p.keyNoise;
+        perspective = p.perspective;
+    }
+
+    void setSampleSource (const SampleSource* src) noexcept
+    {
+        sampleSource.store (src, std::memory_order_relaxed);
+    }
+
+    // ---- audio ---------------------------------------------------------------
+    void process (juce::AudioBuffer<float>& buffer) noexcept
+    {
+        const int n = buffer.getNumSamples();
+        if (n > dryBus.getNumSamples())
+            return;   // block bigger than prepared; should not happen
+
+        float* dryL = dryBus.getWritePointer (0);
+        float* dryR = dryBus.getWritePointer (1);
+        juce::FloatVectorOperations::clear (dryL, n);
+        juce::FloatVectorOperations::clear (dryR, n);
+
+        const auto* src = sampleSource.load (std::memory_order_relaxed);
+
+        // 1) Sum the voices (each pans itself).
+        for (auto& v : voices)
+            if (v.isActive())
+                v.renderAdd (dryL, dryR, n, src);
+
+        // 2) Pedal / key mechanical noise (subtle).
+        renderNoise (dryL, dryR, n);
+
+        // 3) Mic blend: stereo width + overall level from the three knobs.
+        for (int i = 0; i < n; ++i)
+        {
+            const float gC = smMicClose.getNextValue();
+            const float gM = smMicMain.getNextValue();
+            const float gR = smMicRoom.getNextValue();
+            const float micSum = gC + gM + gR;
+            const float w = micSum > 1.0e-4f ? (gC * kWClose + gM * kWMain + gR * kWRoom) / micSum : 0.5f;
+            const float level = juce::jlimit (0.0f, 1.2f, micSum * 0.55f);
+
+            const float mid  = 0.5f * (dryL[i] + dryR[i]);
+            const float side = 0.5f * (dryL[i] - dryR[i]);
+            dryL[i] = (mid + w * side) * level;
+            dryR[i] = (mid - w * side) * level;
+        }
+
+        // 4) Reverb (shared); more room/main mic -> wetter.
+        const float rev = smReverb.skip (n);
+        {
+            const float micSum = smMicClose.getCurrentValue() + smMicMain.getCurrentValue() + smMicRoom.getCurrentValue();
+            const float roomBias = micSum > 1.0e-4f
+                                     ? (smMicMain.getCurrentValue() * 0.4f + smMicRoom.getCurrentValue() * 1.0f) / micSum
+                                     : 0.5f;
+            juce::Reverb::Parameters rp;
+            rp.roomSize  = juce::jmap (rev, 0.25f, 0.92f);
+            rp.damping   = 0.4f;
+            rp.wetLevel  = rev * (0.2f + 0.8f * roomBias);
+            rp.dryLevel  = 1.0f - 0.3f * rev;
+            rp.width     = 1.0f;
+            rp.freezeMode = 0.0f;
+            reverb.setParameters (rp);
+            reverb.processStereo (dryL, dryR, n);
+        }
+
+        // 5) Tone tilt: high-shelf brightness.
+        const float tone = smTone.skip (n);
+        {
+            const float gain = std::pow (2.0f, (tone - 0.5f) * 2.0f);   // 0.5x .. 2x
+            const auto coeffs = juce::IIRCoefficients::makeHighShelf (sr, 2000.0, 0.7071, gain);
+            toneL.setCoefficients (coeffs);
+            toneR.setCoefficients (coeffs);
+            toneL.processSamples (dryL, n);
+            toneR.processSamples (dryR, n);
+        }
+
+        // 6) Mono + perspective, then write to the host buffer and meter it.
+        const float monoAmt = smMono.skip (n);
+        const bool  flip = (perspective == Perspective::Audience);
+
+        float* out0 = buffer.getWritePointer (0);
+        float* out1 = numOut > 1 ? buffer.getWritePointer (1) : nullptr;
+
+        double sumSq = 0.0;
+        for (int i = 0; i < n; ++i)
+        {
+            float l = dryL[i], r = dryR[i];
+            const float m = 0.5f * (l + r);
+            l = l + monoAmt * (m - l);
+            r = r + monoAmt * (m - r);
+            if (flip) std::swap (l, r);
+
+            // Master soft-clip: keeps a dense chord bounded (and click-free) without
+            // a brickwall limiter; near-linear at the levels a few notes produce.
+            l = std::tanh (l * kMasterGain);
+            r = std::tanh (r * kMasterGain);
+
+            if (out1 != nullptr) { out0[i] = l; out1[i] = r; }
+            else                   out0[i] = 0.5f * (l + r);
+
+            const float mono = 0.5f * (l + r);
+            sumSq += (double) mono * (double) mono;
+            pushFft (mono);
+        }
+
+        // 7) Publish telemetry.
+        publishLevels();
+        publishOutput (sumSq, n);
+    }
+
+    // ---- live UI state (read from the message thread) ------------------------
+    float getOutputLevelDb() const noexcept { return outLevelDb.load (std::memory_order_relaxed); }
+    float getNoteLevel (int midiNote) const noexcept
+    {
+        return (midiNote >= 0 && midiNote < 128) ? noteLevels[(size_t) midiNote].load (std::memory_order_relaxed) : 0.0f;
+    }
+    void copySpectrum (float* dest, int numBins) const noexcept
+    {
+        const int c = juce::jmin (numBins, kNumBins);
+        for (int i = 0; i < c; ++i)
+            dest[i] = spectrum[(size_t) i].load (std::memory_order_relaxed);
+    }
+    int activeVoiceCount() const noexcept
+    {
+        int c = 0;
+        for (const auto& v : voices) if (v.isActive()) ++c;
+        return c;
+    }
+    bool getSustainHeld() const noexcept { return sustainHeld; }
+
+private:
+    PianoVoice& allocateVoice() noexcept
+    {
+        for (auto& v : voices)
+            if (! v.isActive())
+                return v;
+
+        // Steal the quietest voice.
+        PianoVoice* best = &voices[0];
+        for (auto& v : voices)
+            if (v.currentAmp() < best->currentAmp())
+                best = &v;
+        return *best;
+    }
+
+    void triggerPedalNoise() noexcept { pedalNoiseLeft = (int) (0.04 * sr); }
+    void triggerKeyNoise()   noexcept { keyNoiseLeft   = (int) (0.015 * sr); }
+
+    void renderNoise (float* l, float* r, int n) noexcept
+    {
+        if (pedalNoiseLeft <= 0 && keyNoiseLeft <= 0) return;
+        const float pedTotal = juce::jmax (1.0f, (float) (0.04 * sr));
+        const float keyTotal = juce::jmax (1.0f, (float) (0.015 * sr));
+        for (int i = 0; i < n; ++i)
+        {
+            float s = 0.0f;
+            if (pedalNoiseLeft > 0)
+            {
+                const float e = (float) pedalNoiseLeft / pedTotal;
+                s += noise() * curPedalNoise * 0.15f * e;
+                --pedalNoiseLeft;
+            }
+            if (keyNoiseLeft > 0)
+            {
+                const float e = (float) keyNoiseLeft / keyTotal;
+                s += noise() * curKeyNoise * 0.08f * e * e;
+                --keyNoiseLeft;
+            }
+            l[i] += s; r[i] += s;
+        }
+    }
+
+    float noise() noexcept
+    {
+        noiseRng ^= noiseRng << 13; noiseRng ^= noiseRng >> 17; noiseRng ^= noiseRng << 5;
+        return (float) ((int) noiseRng) / 2147483648.0f;
+    }
+
+    void publishLevels() noexcept
+    {
+        float scratch[128] = { };
+        for (auto& v : voices)
+            if (v.isActive())
+            {
+                const int nt = v.currentNote();
+                if (nt >= 0 && nt < 128)
+                    scratch[nt] = juce::jmax (scratch[nt], v.currentAmp());
+            }
+        for (int i = 0; i < 128; ++i)
+            noteLevels[(size_t) i].store (scratch[i], std::memory_order_relaxed);
+    }
+
+    void publishOutput (double sumSq, int n) noexcept
+    {
+        const float rms = n > 0 ? std::sqrt ((float) (sumSq / (double) n)) : 0.0f;
+        float db = juce::Decibels::gainToDecibels (rms, -100.0f);
+        db = juce::jlimit (-42.0f, 0.0f, db);
+        // Fast attack, slow release for a readable meter.
+        const float prev = outLevelDb.load (std::memory_order_relaxed);
+        const float smoothed = db > prev ? db : prev + (db - prev) * 0.2f;
+        outLevelDb.store (smoothed, std::memory_order_relaxed);
+    }
+
+    void pushFft (float mono) noexcept
+    {
+        fifo[(size_t) fifoIndex] = mono;
+        if (++fifoIndex >= kFftSize)
+        {
+            fifoIndex = 0;
+            for (int i = 0; i < kFftSize; ++i)
+                fftData[(size_t) i] = fifo[(size_t) i] * window[(size_t) i];
+            std::fill (fftData.begin() + kFftSize, fftData.end(), 0.0f);
+            fft.performFrequencyOnlyForwardTransform (fftData.data());
+            binSpectrum();
+        }
+    }
+
+    void binSpectrum() noexcept
+    {
+        const double fLo = 30.0, fHi = 12000.0;
+        const double binHz = sr / (double) kFftSize;
+        for (int k = 0; k < kNumBins; ++k)
+        {
+            const double e0 = fLo * std::pow (fHi / fLo, (double) k / (double) kNumBins);
+            const double e1 = fLo * std::pow (fHi / fLo, (double) (k + 1) / (double) kNumBins);
+            const int b0 = juce::jlimit (1, kFftSize / 2, (int) (e0 / binHz));
+            const int b1 = juce::jlimit (b0 + 1, kFftSize / 2, (int) (e1 / binHz) + 1);
+
+            float mag = 0.0f;
+            for (int b = b0; b < b1; ++b)
+                mag = juce::jmax (mag, fftData[(size_t) b]);
+
+            const float normMag = mag * (2.0f / (float) kFftSize);
+            const float db = juce::Decibels::gainToDecibels (normMag, -100.0f);
+            const float v = juce::jlimit (0.0f, 1.0f, (db + 72.0f) / 72.0f);
+
+            const float prev = spectrum[(size_t) k].load (std::memory_order_relaxed);
+            spectrum[(size_t) k].store (juce::jmax (v, prev * 0.85f), std::memory_order_relaxed);   // fast rise, slow fall
+        }
+    }
+
+    static constexpr float kMasterGain = 0.9f;
+
+    static constexpr int kFftOrder = 10;
+    static constexpr int kFftSize  = 1 << kFftOrder;
+
+    double sr = 44100.0;
+    int    numOut = 2;
+
+    std::array<PianoVoice, kMaxVoices> voices;
+
+    juce::SmoothedValue<float> smReverb, smTone, smMicClose, smMicMain, smMicRoom, smMono;
+    float curTone = 0.6f, curDynamics = 0.7f, curPedalNoise = 0.35f, curKeyNoise = 0.25f;
+    bool  sustainHeld = false;
+    Perspective perspective = Perspective::Player;
+
+    juce::AudioBuffer<float> dryBus;
+    juce::Reverb reverb;
+    juce::IIRFilter toneL, toneR;
+
+    int pedalNoiseLeft = 0, keyNoiseLeft = 0;
+    juce::uint32 noiseRng = 0x1234abcdu;
+
+    std::atomic<const SampleSource*> sampleSource { nullptr };
+
+    // Published UI telemetry.
+    std::atomic<float> outLevelDb { -100.0f };
+    std::array<std::atomic<float>, 128> noteLevels;
+    std::array<std::atomic<float>, kNumBins> spectrum;
+
+    // FFT (audio-thread-private working buffers).
+    juce::dsp::FFT fft { kFftOrder };
+    std::array<float, kFftSize * 2> fftData { };
+    std::array<float, kFftSize> fifo { };
+    std::array<float, kFftSize> window { };
+    int fifoIndex = 0;
+};
