@@ -263,8 +263,8 @@ namespace
         static const int semis[] = { 9, 11, 0, 2, 4, 5, 7 };   // A B C D E F G
         for (int i = 0; i < s.length(); ++i)
         {
-            const juce_wchar c = s[i];
-            const juce_wchar up = juce::CharacterFunctions::toUpperCase (c);
+            const auto c = s[i];
+            const auto up = juce::CharacterFunctions::toUpperCase (c);
             if (up >= 'A' && up <= 'G')
             {
                 int semitone = semis[up - 'A'];

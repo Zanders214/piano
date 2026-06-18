@@ -155,7 +155,7 @@ void ViewPill::paintButton (juce::Graphics& g, bool, bool)
 
     auto font = fonts.mono (9.0f * s);
     const juce::String state = audience ? "AUDIENCE" : "PLAYER";
-    const juce::String glyph = juce::String::charToString ((juce_wchar) 0x21D5);
+    const juce::String glyph = juce::String::fromUTF8 ("\xe2\x87\x95");   // U+21D5 up-down arrow
 
     const float pad = 9.0f * s, gap = 5.0f * s;
     float x = b.getX() + pad;
@@ -670,7 +670,7 @@ void ZandersPianoAudioProcessorEditor::paint (juce::Graphics& g)
     drawVoicing (g, layout);
     drawSliderLabels (g, layout);
 
-    drawTracked (g, juce::String ("C2 ") + juce::String::charToString ((juce_wchar) 0x2014) + " C5",
+    drawTracked (g, juce::String ("C2 ") + juce::String::fromUTF8 ("\xe2\x80\x94") + " C5",   // U+2014 em dash
                  fonts.mono (9.0f * s), piano::textDim, layout.kbCaption,
                  juce::Justification::centredLeft, 0.18f);
 }
