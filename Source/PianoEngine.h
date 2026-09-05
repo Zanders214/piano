@@ -90,6 +90,11 @@ public:
         reverb.reset();
         toneL.reset(); toneR.reset();
 
+        pedalNoiseTotal = juce::jmax (1, (int) (0.040 * sr));
+        keyNoiseTotal   = juce::jmax (1, (int) (0.015 * sr));
+        pedalNoiseLeft = keyNoiseLeft = 0;
+        pedLpL = pedLpR = keyLpL = keyLpR = 0.0f;
+
         fifoIndex = 0;
         outLevelDb.store (-100.0f, std::memory_order_relaxed);
         reset();
@@ -106,6 +111,13 @@ public:
     // ---- control events (audio thread, from processBlock) --------------------
     void noteOn (int midiNote, float velocity01) noexcept
     {
+        // A re-struck key stops its own string first: a real hammer hits the
+        // string that is already vibrating, it does not add a second copy of
+        // the note. (Short ramp, not a hard stop, so it cannot click.)
+        for (auto& v : voices)
+            if (v.isActive() && v.currentNote() == midiNote)
+                v.fadeOutNow (kRetriggerFade);
+
         auto& v = allocateVoice();
         const float bright = juce::jmap (curTone, 0.0f, 1.0f, 0.6f, 1.4f);
         v.start (midiNote, velocity01, curDynamics, bright, sustainHeld, sampleSource.load (std::memory_order_relaxed));
@@ -283,38 +295,64 @@ private:
             if (! v.isActive())
                 return v;
 
-        // Steal the quietest voice.
-        PianoVoice* best = &voices[0];
+        // Nothing free: steal the quietest voice whose key is already up, and
+        // only fall back to cutting off a held note if every key is still down.
+        PianoVoice* best = nullptr;
         for (auto& v : voices)
-            if (v.currentAmp() < best->currentAmp())
+            if (v.isReleasing() && (best == nullptr || v.currentAmp() < best->currentAmp()))
                 best = &v;
+
+        if (best == nullptr)
+            for (auto& v : voices)
+                if (best == nullptr || v.currentAmp() < best->currentAmp())
+                    best = &v;
+
         return *best;
     }
 
-    void triggerPedalNoise() noexcept { pedalNoiseLeft = (int) (0.04 * sr); }
-    void triggerKeyNoise()   noexcept { keyNoiseLeft   = (int) (0.015 * sr); }
+    void triggerPedalNoise() noexcept { pedalNoiseLeft = pedalNoiseTotal; }
+    void triggerKeyNoise()   noexcept { keyNoiseLeft   = keyNoiseTotal; }
+
+    /** Envelope for a mechanical-noise burst: a ~1 ms ramp in, then an
+        exponential fall. The ramp matters — a noise burst that starts at full
+        amplitude is a step discontinuity, i.e. an audible click on every single
+        key release and pedal move. */
+    static float burstEnv (int left, int total) noexcept
+    {
+        const float p = 1.0f - (float) left / (float) juce::jmax (1, total);   // 0 -> 1
+        const float a = juce::jmin (1.0f, p * 12.0f);
+        return a * a * (3.0f - 2.0f * a) * std::exp (-4.0f * p);
+    }
 
     void renderNoise (float* l, float* r, int n) noexcept
     {
         if (pedalNoiseLeft <= 0 && keyNoiseLeft <= 0) return;
-        const float pedTotal = juce::jmax (1.0f, (float) (0.04 * sr));
-        const float keyTotal = juce::jmax (1.0f, (float) (0.015 * sr));
+
         for (int i = 0; i < n; ++i)
         {
-            float s = 0.0f;
+            float sL = 0.0f, sR = 0.0f;
+
             if (pedalNoiseLeft > 0)
             {
-                const float e = (float) pedalNoiseLeft / pedTotal;
-                s += noise() * curPedalNoise * 0.15f * e;
+                const float e = burstEnv (pedalNoiseLeft, pedalNoiseTotal) * curPedalNoise * 0.12f;
+                // Lowpassed: felt and wood thud, not a tick. Independent noise
+                // per side so the burst has width instead of a hard centre.
+                pedLpL += kPedalLpCoef * (noise() - pedLpL);
+                pedLpR += kPedalLpCoef * (noise() - pedLpR);
+                sL += pedLpL * e; sR += pedLpR * e;
                 --pedalNoiseLeft;
             }
+
             if (keyNoiseLeft > 0)
             {
-                const float e = (float) keyNoiseLeft / keyTotal;
-                s += noise() * curKeyNoise * 0.08f * e * e;
+                const float e = burstEnv (keyNoiseLeft, keyNoiseTotal) * curKeyNoise * 0.07f;
+                keyLpL += kKeyLpCoef * (noise() - keyLpL);
+                keyLpR += kKeyLpCoef * (noise() - keyLpR);
+                sL += keyLpL * e; sR += keyLpR * e;
                 --keyNoiseLeft;
             }
-            l[i] += s; r[i] += s;
+
+            l[i] += sL; r[i] += sR;
         }
     }
 
@@ -406,7 +444,13 @@ private:
     juce::Reverb reverb;
     juce::IIRFilter toneL, toneR;
 
+    static constexpr double kRetriggerFade = 0.012;   // re-struck key, seconds
+    static constexpr float  kPedalLpCoef    = 0.20f;  // ~1.5 kHz one-pole @ 44.1k
+    static constexpr float  kKeyLpCoef      = 0.35f;  // ~3 kHz
+
     int pedalNoiseLeft = 0, keyNoiseLeft = 0;
+    int pedalNoiseTotal = 1764, keyNoiseTotal = 662;   // set in prepare()
+    float pedLpL = 0.0f, pedLpR = 0.0f, keyLpL = 0.0f, keyLpR = 0.0f;
     juce::uint32 noiseRng = 0x1234abcdu;
 
     std::atomic<const SampleSource*> sampleSource { nullptr };
