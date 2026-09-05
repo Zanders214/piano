@@ -67,6 +67,7 @@ public:
         keyDown = false;
         sustainHeld = false;
         usingSample = false;
+        sampleRegion = -1;
         numPartials = 0;
         unisonCount = 0;
         hammerSamplesLeft = 0;
@@ -112,31 +113,45 @@ public:
 
         const double f0 = midiToHz (midiNote);
 
-        usingSample = (src != nullptr && src->hasNote (midiNote));
+        sampleRegion = (src != nullptr && src->hasNote (midiNote))
+                         ? src->regionFor (midiNote, v) : -1;
+        usingSample = (sampleRegion >= 0 && src != nullptr);
+
         if (usingSample)
         {
             numPartials = 0;
             unisonCount = 0;
-            sampleRoot  = src->rootNoteFor (midiNote);
             samplePos   = 0.0;
-            const double rootHz = midiToHz (sampleRoot);
+            sampleStereo = src->numChannels (sampleRegion) > 1;
+            sampleEnd    = (double) (src->lengthSamples (sampleRegion) - 1);
+
+            const int root = src->rootNoteOf (sampleRegion);
+            const double rootHz = midiToHz (root >= 0 ? root : midiNote);
             sampleRatio = (f0 / rootHz) * (src->sourceSampleRate() / sr);
+
+            // A recorded note already contains its own strike, and the velocity
+            // layer already carries the timbre of the blow, so neither the synth
+            // hammer nor the full velocity->level curve belongs on top of it.
+            // Only a gentle trim is applied, scaled by the dynamics knob.
+            hammerSamplesLeft = 0;
+            peak = kSampleGain * (1.0f - dynamicsDepth * kSampleVelTrim * (1.0f - v));
+            amp  = peak;
         }
         else
         {
             buildPartials (f0, midiNote, v, brightOnset);
-        }
 
-        // Hammer knock: a short lowpassed noise burst. A hard blow knocks much
-        // harder (v^2) and brighter; bass hammers are big and soft, so their
-        // knock is duller.
-        hammerSamplesLeft = (int) (kHammerSeconds * sr);
-        hammerLevel = 0.55f * v * v;
-        hammerEnv   = 1.0f;
-        hammerDecay = (float) std::exp (-8.0 / juce::jmax (1.0, kHammerSeconds * sr));
-        const double knockHz = juce::jlimit (400.0, 7000.0, 2.0 * f0 + 300.0 + 3500.0 * (double) v);
-        hammerLpCoef  = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * knockHz / sr));
-        hammerLpState = 0.0f;
+            // Hammer knock: a short lowpassed noise burst. A hard blow knocks
+            // much harder (v^2) and brighter; bass hammers are big and soft, so
+            // their knock is duller.
+            hammerSamplesLeft = (int) (kHammerSeconds * sr);
+            hammerLevel = 0.55f * v * v;
+            hammerEnv   = 1.0f;
+            hammerDecay = (float) std::exp (-8.0 / juce::jmax (1.0, kHammerSeconds * sr));
+            const double knockHz = juce::jlimit (400.0, 7000.0, 2.0 * f0 + 300.0 + 3500.0 * (double) v);
+            hammerLpCoef  = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * knockHz / sr));
+            hammerLpState = 0.0f;
+        }
     }
 
     void release() noexcept { keyDown = false; }
@@ -184,18 +199,28 @@ public:
                     return false;
             }
 
-            float s;
             if (usingSample)
             {
-                s = src != nullptr ? src->read (sampleRoot, samplePos, 0) : 0.0f;
+                // Stereo recordings keep their own image — the mics already
+                // placed the note across the stereo field, so the synth's
+                // pitch-based pan must not be applied on top of it.
+                const float g = env * peak;
+                const float sl = src->read (sampleRegion, samplePos, 0);
+                const float sr_ = sampleStereo ? src->read (sampleRegion, samplePos, 1) : sl;
+
+                if (sampleStereo) { left[i] += sl * g;        right[i] += sr_ * g; }
+                else              { left[i] += sl * g * panL; right[i] += sl * g * panR; }
+
                 samplePos += sampleRatio;
-                if (samplePos >= (double) (src != nullptr ? src->lengthSamples (sampleRoot) - 1 : 0))
+                if (samplePos >= sampleEnd)
                 {
                     reset();
                     return false;
                 }
+                continue;
             }
-            else
+
+            float s;
             {
                 float acc = 0.0f;
                 for (int n = 0; n < numPartials; ++n)
@@ -378,6 +403,11 @@ private:
 
     static constexpr float  kVoiceGain = 0.80f;
 
+    // Sampled mode: the velocity layers carry the dynamics, so the per-voice
+    // level is close to flat and the dynamics knob only trims it.
+    static constexpr float  kSampleGain    = 0.85f;
+    static constexpr float  kSampleVelTrim = 0.35f;
+
     // Double decay: most of the energy falls away quickly, a fifth of it rings on.
     static constexpr float  kFastShare      = 0.80f;
     static constexpr double kFastDecayMul   = 3.0;
@@ -418,8 +448,9 @@ private:
     std::array<float, kUnisonPartials> cosStep2 { }, sinStep2 { }, cosPh2 { }, sinPh2 { };
 
     // Sample playback.
-    bool   usingSample = false;
-    int    sampleRoot = -1;
+    bool   usingSample = false, sampleStereo = false;
+    int    sampleRegion = -1;
     double samplePos = 0.0;
     double sampleRatio = 1.0;
+    double sampleEnd = 0.0;
 };

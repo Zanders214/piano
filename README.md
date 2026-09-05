@@ -75,12 +75,38 @@ By default the plugin is the built-in synth. Click the **GRAND** pill in the hea
 the sound source:
 
 - **Synthesized (built-in)** — the default voice; no assets needed.
-- **Load sample folder…** — choose a folder of `.wav` / `.aif` files named by note (a MIDI
-  number, or a name like `C4` / `A#3` / `Gb2`; `C4` = MIDI 60). The nearest sample is
-  pitch-shifted per note. The chosen folder is saved with the plugin state.
+- **Load sample folder…** — choose a folder of `.wav` / `.aif` / `.flac` files named by note
+  (a MIDI number, or a name like `C4` / `A#3` / `Gb2`; `C4` = MIDI 60), optionally with a
+  trailing velocity layer: `A0v1.flac` … `C8v16.flac`. The nearest root note is
+  pitch-shifted per note, and the layer is chosen by velocity. Stereo recordings keep their
+  own stereo image (the pitch-based pan is not applied on top). The chosen folder and layer
+  budget are saved with the plugin state.
+- **Velocity layers** — how many layers to hold in memory, for libraries that have them.
 
-A great free starting point is the CC-BY **Salamander Grand Piano** (Yamaha C5). Full SFZ
-parsing and disk streaming are future work; v1 loads a folder of per-note WAVs into memory.
+If a folder contains any `v<n>` files it is treated as a layered library, and files without
+a layer suffix are ignored — so a library's release and string-resonance samples don't get
+mistaken for notes.
+
+### Salamander Grand Piano
+
+The recommended library is the **Salamander Grand Piano v3** (Yamaha C5, 48 kHz/24-bit,
+30 root notes in minor thirds x 16 velocity layers), by Alexander Holm, under
+[CC-BY 3.0](http://creativecommons.org/licenses/by/3.0/) — which permits commercial use
+**provided the author is credited**. FLAC build:
+<https://github.com/sfzinstruments/SalamanderGrandPiano>; original:
+<https://archive.org/details/SalamanderGrandPianoV3>.
+
+Decoded PCM is stored as 16-bit rather than float, halving memory at a quantisation floor
+(~-96 dBFS) well below the recordings' own noise floor. Measured footprint:
+
+| Velocity layers | Regions | RAM   | Decode |
+|-----------------|---------|-------|--------|
+| All 16          | 480     | 1.2 GB | ~3.6 s |
+| 8               | 240     | 601 MB | ~1.7 s |
+| 4               | 120     | 298 MB | ~0.8 s |
+
+Release/sympathetic-resonance samples and disk streaming are future work; the library is
+loaded fully into memory.
 
 ## Building
 

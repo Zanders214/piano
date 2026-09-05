@@ -9,6 +9,9 @@
 */
 
 #include "PianoEngine.h"
+#include "SampleLibrary.h"
+
+#include <juce_audio_formats/juce_audio_formats.h>
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <cmath>
@@ -344,6 +347,96 @@ void testFullCycleBounded()
 }
 } // namespace
 
+// ---- Sample library: name parsing, velocity layers, layer budget. ---------
+// Uses a synthetic folder so this runs anywhere, with no library installed.
+namespace
+{
+void writeTestWav (const juce::File& f, int numFrames, int numCh, float amp, float freq, double srate)
+{
+    f.deleteFile();
+    juce::WavAudioFormat fmt;
+    std::unique_ptr<juce::FileOutputStream> os (f.createOutputStream());
+    std::unique_ptr<juce::AudioFormatWriter> w (fmt.createWriterFor (os.release(), srate, (unsigned) numCh, 16, {}, 0));
+    if (w == nullptr) return;
+
+    juce::AudioBuffer<float> buf (numCh, numFrames);
+    for (int c = 0; c < numCh; ++c)
+        for (int i = 0; i < numFrames; ++i)
+            buf.setSample (c, i, amp * std::sin (juce::MathConstants<float>::twoPi * freq * (float) i / (float) srate)
+                                     * (c == 1 ? 0.5f : 1.0f));   // channels differ -> stereo is detectable
+    w->writeFromAudioSampleBuffer (buf, 0, numFrames);
+}
+}
+
+void testSampleLibraryLayers()
+{
+    std::printf ("Sample library (velocity layers):\n");
+
+    auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                   .getChildFile ("ZandersPianoTestSamples");
+    dir.deleteRecursively();
+    dir.createDirectory();
+
+    constexpr double srate = 48000.0;
+    // Two root notes, four velocity layers each, loud layers brighter.
+    for (int layer : { 1, 5, 9, 13 })
+    {
+        const float amp = 0.1f + 0.2f * (float) layer / 13.0f;
+        writeTestWav (dir.getChildFile ("C4v" + juce::String (layer) + ".wav"), 4000, 2, amp, 261.6f * (float) layer, srate);
+        writeTestWav (dir.getChildFile ("A0v" + juce::String (layer) + ".wav"), 4000, 2, amp, 27.5f * (float) layer, srate);
+    }
+    // Files that are NOT notes: a lenient name scan would read these as A0/C4.
+    writeTestWav (dir.getChildFile ("harmLA0.wav"), 1000, 1, 0.2f, 100.0f, srate);
+    writeTestWav (dir.getChildFile ("rel12.wav"),   1000, 1, 0.2f, 100.0f, srate);
+
+    auto full = SampleLibrary::loadFromFolder (dir, 16);
+    check (full != nullptr && full->numRegions() == 8,
+           "layered folder yields 8 regions, excluding harm/rel ("
+               + std::to_string (full != nullptr ? full->numRegions() : -1) + ")");
+    check (full != nullptr && full->numRootNotes() == 2, "two root notes found");
+    check (full != nullptr && full->numLayers() == 4, "four velocity layers found");
+    check (full != nullptr && full->numChannels (full->regionFor (60, 0.5f)) == 2, "stereo preserved");
+
+    if (full != nullptr)
+    {
+        // Velocity must select distinct recordings, ascending with velocity.
+        const int soft = full->regionFor (60, 0.05f);
+        const int hard = full->regionFor (60, 0.95f);
+        check (soft != hard, "soft and hard velocities pick different regions");
+        check (full->rootNoteOf (soft) == 60 && full->rootNoteOf (hard) == 60,
+               "both map to the C4 recordings");
+
+        auto rms = [&] (int region)
+        {
+            double ss = 0.0; const int n = full->lengthSamples (region);
+            for (int i = 0; i < n; ++i) { const double x = full->read (region, (double) i, 0); ss += x * x; }
+            return n > 0 ? std::sqrt (ss / n) : 0.0;
+        };
+        check (rms (hard) > rms (soft), "the harder layer is louder");
+        check (full->rootNoteOf (full->regionFor (21, 0.5f)) == 21, "A0 maps to the A0 recording");
+        check (full->rootNoteOf (full->regionFor (59, 0.5f)) == 60, "B3 falls back to the nearest root (C4)");
+    }
+
+    // Layer budget: fewer layers, still spanning softest to loudest.
+    auto light = SampleLibrary::loadFromFolder (dir, 2);
+    check (light != nullptr && light->numLayers() == 2,
+           "budget of 2 keeps 2 layers (" + std::to_string (light != nullptr ? light->numLayers() : -1) + ")");
+    check (light != nullptr && light->numRegions() == 4, "budget of 2 keeps 4 regions");
+
+    // An unlayered folder still loads, one recording per note.
+    auto plain = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                     .getChildFile ("ZandersPianoTestPlain");
+    plain.deleteRecursively();
+    plain.createDirectory();
+    writeTestWav (plain.getChildFile ("C4.wav"), 2000, 1, 0.3f, 261.6f, srate);
+    writeTestWav (plain.getChildFile ("60.wav"), 2000, 1, 0.3f, 261.6f, srate);
+    auto flat = SampleLibrary::loadFromFolder (plain, 16);
+    check (flat != nullptr && flat->numRegions() == 2, "unlayered folder still loads");
+
+    dir.deleteRecursively();
+    plain.deleteRecursively();
+}
+
 int main()
 {
     std::printf ("PianoEngine unit tests\n======================\n");
@@ -360,6 +453,7 @@ int main()
     testOutputLevelPublish();
     testSpectrumPublish();
     testFullCycleBounded();
+    testSampleLibraryLayers();
 
     std::printf ("======================\n%s\n",
                  failures == 0 ? "ALL TESTS PASSED" : "TESTS FAILED");

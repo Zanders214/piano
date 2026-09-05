@@ -1,4 +1,6 @@
 #include "PluginProcessor.h"
+
+#include <algorithm>
 #include "PluginEditor.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -177,24 +179,70 @@ void ZandersPianoAudioProcessor::applyPreset (int index)
 // ---------------------------------------------------------------------------
 // Sample library (user-supplied). Synth is the default source.
 // ---------------------------------------------------------------------------
+// Publishes `next` to the engine and then releases whatever it replaced.
+//
+// The audio thread holds only a raw pointer, so the old library must outlive
+// any block that might still be reading it. Rather than leaking every library
+// for the session (a full piano is ~1 GB), the old one is held until the audio
+// thread has certainly moved on, then dropped. A whole buffer is a few ms; a
+// quarter of a second is a very wide margin.
+void ZandersPianoAudioProcessor::swapLibrary (std::shared_ptr<SampleLibrary> next)
+{
+    std::shared_ptr<SampleLibrary> previous;
+    {
+        const juce::ScopedLock sl (librarySwapLock);
+        previous = currentLibrary;
+        currentLibrary = next;
+        engine.setSampleSource (next != nullptr ? next.get() : nullptr);
+    }
+
+    if (previous != nullptr)
+        juce::Thread::sleep (250);   // let any in-flight block finish
+    // `previous` is released here.
+}
+
 void ZandersPianoAudioProcessor::loadSampleFolder (const juce::File& folder)
 {
-    auto lib = SampleLibrary::loadFromFolder (folder);
+    loadingSamples.store (true);
+
+    auto lib = SampleLibrary::loadFromFolder (folder, SampleLibrary::maxLayersFor (layerBudget));
+
     if (lib != nullptr && ! lib->isEmpty())
     {
-        std::shared_ptr<SampleLibrary> shared (std::move (lib));
-        loadedLibraries.push_back (shared);     // kept alive for the session
-        sampleSourceName = shared->getName();
+        const auto mb = (double) lib->memoryBytes() / (1024.0 * 1024.0);
+        sampleSourceDetail = juce::String (lib->numRootNotes()) + " notes, "
+                           + juce::String (lib->numLayers()) + " layers, "
+                           + (mb >= 1024.0 ? juce::String (mb / 1024.0, 2) + " GB"
+                                           : juce::String (mb, 0) + " MB");
+        sampleSourceName = lib->getName();
         sampleFolderPath = folder.getFullPathName();
-        engine.setSampleSource (shared.get());
+        swapLibrary (std::move (lib));
     }
+
+    loadingSamples.store (false);
+}
+
+void ZandersPianoAudioProcessor::setLayerBudget (SampleLibrary::LayerBudget b)
+{
+    if (b == layerBudget) return;
+    layerBudget = b;
+
+    const juce::File folder (sampleFolderPath);
+    if (folder.isDirectory())
+        juce::Thread::launch ([this, folder] { loadSampleFolder (folder); });
+}
+
+juce::String ZandersPianoAudioProcessor::getSampleSourceDetail() const
+{
+    return sampleSourceDetail;
 }
 
 void ZandersPianoAudioProcessor::useSynth()
 {
-    engine.setSampleSource (nullptr);
     sampleSourceName = "Synthesized";
+    sampleSourceDetail = {};
     sampleFolderPath = {};
+    swapLibrary (nullptr);
 }
 
 juce::String ZandersPianoAudioProcessor::getSampleSourceName() const
@@ -206,6 +254,7 @@ void ZandersPianoAudioProcessor::getStateInformation (juce::MemoryBlock& destDat
 {
     auto state = apvts.copyState();
     state.setProperty ("sampleFolder", sampleFolderPath, nullptr);
+    state.setProperty ("layerBudget", (int) layerBudget, nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -227,6 +276,9 @@ void ZandersPianoAudioProcessor::setStateInformation (const void* data, int size
             cancelPendingUpdate();
             restoringState.store (false);
 
+            layerBudget = (SampleLibrary::LayerBudget) juce::jlimit (
+                              0, 2, (int) tree.getProperty ("layerBudget", (int) SampleLibrary::LayerBudget::Full));
+
             const juce::String folder = tree.getProperty ("sampleFolder", juce::String());
             if (folder.isNotEmpty())
             {
@@ -241,84 +293,6 @@ void ZandersPianoAudioProcessor::setStateInformation (const void* data, int size
 juce::AudioProcessorEditor* ZandersPianoAudioProcessor::createEditor()
 {
     return new ZandersPianoAudioProcessorEditor (*this);
-}
-
-// ===========================================================================
-// SampleLibrary::loadFromFolder — defined here (needs juce_audio_formats).
-// ===========================================================================
-namespace
-{
-    // Parses a root MIDI note from a sample file name: a bare MIDI number, or a
-    // note name like "C4", "A#3", "Gb2" (C4 == MIDI 60). Returns -1 if unparsable.
-    int parseRootNote (const juce::String& nameNoExt)
-    {
-        const juce::String s = nameNoExt.trim();
-
-        if (s.containsOnly ("0123456789") && s.isNotEmpty())
-        {
-            const int n = s.getIntValue();
-            if (n >= 0 && n <= 127) return n;
-        }
-
-        static const int semis[] = { 9, 11, 0, 2, 4, 5, 7 };   // A B C D E F G
-        for (int i = 0; i < s.length(); ++i)
-        {
-            const auto c = s[i];
-            const auto up = juce::CharacterFunctions::toUpperCase (c);
-            if (up >= 'A' && up <= 'G')
-            {
-                int semitone = semis[up - 'A'];
-                int j = i + 1;
-                if (j < s.length() && (s[j] == '#' || s[j] == 's')) { semitone += 1; ++j; }
-                else if (j < s.length() && (s[j] == 'b'))           { semitone -= 1; ++j; }
-
-                if (j < s.length() && (s[j] == '-' || (s[j] >= '0' && s[j] <= '9')))
-                {
-                    int sign = 1, k = j;
-                    if (s[k] == '-') { sign = -1; ++k; }
-                    if (k < s.length() && s[k] >= '0' && s[k] <= '9')
-                    {
-                        const int octave = sign * (s[k] - '0');
-                        const int midi = (octave + 1) * 12 + semitone;
-                        if (midi >= 0 && midi <= 127) return midi;
-                    }
-                }
-            }
-        }
-        return -1;
-    }
-}
-
-std::unique_ptr<SampleLibrary> SampleLibrary::loadFromFolder (const juce::File& folder)
-{
-    juce::AudioFormatManager fm;
-    fm.registerBasicFormats();
-
-    std::vector<SampleLibrary::Note> notes;
-    double srcSr = 44100.0;
-
-    auto files = folder.findChildFiles (juce::File::findFiles, false, "*.wav;*.aif;*.aiff");
-    for (const auto& file : files)
-    {
-        const int root = parseRootNote (file.getFileNameWithoutExtension());
-        if (root < 0) continue;
-
-        std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (file));
-        if (reader == nullptr || reader->lengthInSamples <= 0) continue;
-
-        const int len = (int) juce::jmin ((juce::int64) (60 * 44100 * 2), reader->lengthInSamples);
-        const int ch  = (int) juce::jmin (2u, reader->numChannels);
-
-        SampleLibrary::Note note;
-        note.rootNote = root;
-        note.audio.setSize (ch, len);
-        reader->read (&note.audio, 0, len, 0, true, ch > 1);
-        srcSr = reader->sampleRate > 0 ? reader->sampleRate : srcSr;
-
-        notes.push_back (std::move (note));
-    }
-
-    return std::make_unique<SampleLibrary> (std::move (notes), srcSr, folder.getFileName());
 }
 
 // This creates new instances of the plugin.

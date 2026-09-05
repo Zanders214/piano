@@ -55,7 +55,8 @@ juce_add_binary_data(ZandersPianoData SOURCES
 target_sources(ZandersPiano PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
-    Source/PianoLookAndFeel.cpp)
+    Source/PianoLookAndFeel.cpp
+    Source/SampleLibraryLoader.cpp)
 
 target_compile_definitions(ZandersPiano
     PUBLIC
@@ -83,7 +84,9 @@ option(PIANO_BUILD_TESTS "Build PianoEngine unit tests" ON)
 if(PIANO_BUILD_TESTS)
     enable_testing()
 
-    add_executable(PianoTests Tests/PianoEngineTests.cpp)
+    add_executable(PianoTests
+        Tests/PianoEngineTests.cpp
+        Source/SampleLibraryLoader.cpp)
     target_include_directories(PianoTests PRIVATE Source)
     target_compile_definitions(PianoTests PRIVATE
         JUCE_STANDALONE_APPLICATION=1
@@ -92,6 +95,7 @@ if(PIANO_BUILD_TESTS)
     target_link_libraries(PianoTests
         PRIVATE
             juce::juce_audio_basics
+            juce::juce_audio_formats
             juce::juce_dsp
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags)

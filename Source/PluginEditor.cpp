@@ -869,23 +869,52 @@ void ZandersPianoAudioProcessorEditor::showSampleMenu()
 {
     juce::PopupMenu m;
     const bool synth = processorRef.getSampleSourceName() == "Synthesized";
-    m.addItem (1, "Synthesized (built-in)", true, synth);
-    m.addItem (2, "Load sample folder…");
+    const bool busy  = processorRef.isLoadingSamples();
+
+    if (busy)
+        m.addItem (99, "Loading samples…", false, false);
+
+    m.addItem (1, "Synthesized (built-in)", ! busy, synth);
+    m.addItem (2, "Load sample folder…", ! busy);
+
     if (! synth)
-        m.addItem (3, "Current: " + processorRef.getSampleSourceName(), false, false);
+    {
+        m.addSeparator();
+        m.addItem (3, processorRef.getSampleSourceName() + " — " + processorRef.getSampleSourceDetail(),
+                   false, false);
+
+        // Velocity layers traded against memory: a full multi-layer grand piano
+        // is about a gigabyte of RAM, which not every session can spare.
+        const auto budget = processorRef.getLayerBudget();
+        juce::PopupMenu layers;
+        layers.addItem (10, "All layers — best expression",  ! busy, budget == SampleLibrary::LayerBudget::Full);
+        layers.addItem (11, "8 layers — half the memory",    ! busy, budget == SampleLibrary::LayerBudget::Half);
+        layers.addItem (12, "4 layers — lightest",           ! busy, budget == SampleLibrary::LayerBudget::Light);
+        m.addSubMenu ("Velocity layers", layers, ! busy);
+    }
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&grandButton),
                      [this] (int r)
                      {
-                         if (r == 1) processorRef.useSynth();
-                         else if (r == 2) chooseSampleFolder();
+                         switch (r)
+                         {
+                             case 1:  processorRef.useSynth(); break;
+                             case 2:  chooseSampleFolder(); break;
+                             case 10: processorRef.setLayerBudget (SampleLibrary::LayerBudget::Full); break;
+                             case 11: processorRef.setLayerBudget (SampleLibrary::LayerBudget::Half); break;
+                             case 12: processorRef.setLayerBudget (SampleLibrary::LayerBudget::Light); break;
+                             default: break;
+                         }
                      });
 }
 
 void ZandersPianoAudioProcessorEditor::chooseSampleFolder()
 {
     chooser = std::make_unique<juce::FileChooser> (
-        "Select a folder of piano WAV samples (named by note, e.g. C4.wav)", juce::File(), juce::String());
+        "Select a folder of piano samples (named by note, e.g. C4.wav or A0v12.flac)",
+        juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+            .getChildFile ("Zanders Audio/Zanders Piano/Samples"),
+        juce::String());
 
     const auto flags = juce::FileBrowserComponent::openMode
                      | juce::FileBrowserComponent::canSelectDirectories;
