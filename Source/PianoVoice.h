@@ -68,6 +68,7 @@ public:
         sustainHeld = false;
         usingSample = false;
         sampleRegion = -1;
+        mySource = nullptr;
         numPartials = 0;
         unisonCount = 0;
         hammerSamplesLeft = 0;
@@ -75,6 +76,8 @@ public:
     }
 
     bool  isActive()    const noexcept { return state != State::Idle; }
+    bool  usesSamples() const noexcept { return usingSample; }
+    const SampleSource* source() const noexcept { return mySource; }
     bool  isReleasing() const noexcept { return state != State::Idle && ! keyDown; }
     int   currentNote() const noexcept { return note; }
     float currentAmp()  const noexcept { return amp; }
@@ -116,6 +119,10 @@ public:
         sampleRegion = (src != nullptr && src->hasNote (midiNote))
                          ? src->regionFor (midiNote, v) : -1;
         usingSample = (sampleRegion >= 0 && src != nullptr);
+        // A region index only means anything to the library it came from, so the
+        // voice holds on to that library rather than reading whatever source is
+        // current when it is next rendered.
+        mySource = usingSample ? src : nullptr;
 
         if (usingSample)
         {
@@ -169,9 +176,18 @@ public:
 
     /** Renders this voice additively into a stereo pair. Returns false once the
         voice has gone Idle (caller may stop summing it). */
-    bool renderAdd (float* left, float* right, int numSamples, const SampleSource* src) noexcept
+    bool renderAdd (float* left, float* right, int numSamples) noexcept
     {
         if (state == State::Idle) return false;
+
+        // Selecting the synth publishes a null source while sampled voices may
+        // still be sounding; the engine retires them, but a voice must never
+        // dereference a source to find that out.
+        if (usingSample && mySource == nullptr)
+        {
+            reset();
+            return false;
+        }
 
         // With the key up and no pedal, the damper is on the string.
         const bool damping = ! keyDown && ! sustainHeld;
@@ -205,8 +221,8 @@ public:
                 // placed the note across the stereo field, so the synth's
                 // pitch-based pan must not be applied on top of it.
                 const float g = env * peak;
-                const float sl = src->read (sampleRegion, samplePos, 0);
-                const float sr_ = sampleStereo ? src->read (sampleRegion, samplePos, 1) : sl;
+                const float sl = mySource->read (sampleRegion, samplePos, 0);
+                const float sr_ = sampleStereo ? mySource->read (sampleRegion, samplePos, 1) : sl;
 
                 if (sampleStereo) { left[i] += sl * g;        right[i] += sr_ * g; }
                 else              { left[i] += sl * g * panL; right[i] += sl * g * panR; }
@@ -449,6 +465,7 @@ private:
 
     // Sample playback.
     bool   usingSample = false, sampleStereo = false;
+    const SampleSource* mySource = nullptr;   // the library this voice started on
     int    sampleRegion = -1;
     double samplePos = 0.0;
     double sampleRatio = 1.0;

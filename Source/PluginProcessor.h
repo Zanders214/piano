@@ -22,7 +22,9 @@ public:
     ~ZandersPianoAudioProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
-    void releaseResources() override {}
+    // No processBlock can run between releaseResources() and the next
+    // prepareToPlay, so anything still retired can be freed unconditionally.
+    void releaseResources() override { reclaimRetiredLibraries (true); }
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
@@ -118,6 +120,22 @@ private:
 
     void swapLibrary (std::shared_ptr<SampleLibrary> next);
     void autoLoadDefaultLibrary();
+
+    /** Decodes `folder` and publishes it, unless a newer request has superseded
+        this one meanwhile — a full library takes seconds, and a restored session
+        or a user choice that lands during that window must win. */
+    void performLoad (const juce::File& folder, juce::uint64 requestId, bool isAutoLoad);
+    juce::uint64 nextRequestId() noexcept { return latestRequest.fetch_add (1) + 1; }
+
+    /** Hands a replaced library to the reclaim list, then frees whatever the
+        audio thread has demonstrably finished with. `force` skips the handshake
+        and is only valid when no audio callback can be running (releaseResources,
+        destruction). */
+    void retireLibrary (std::shared_ptr<SampleLibrary> previous);
+    void reclaimRetiredLibraries (bool force = false);
+
+    std::vector<std::shared_ptr<SampleLibrary>> retiredLibraries;
+    std::atomic<juce::uint64> latestRequest { 0 };
 
     // Sample decoding runs here, never on the message or audio thread. The pool
     // is drained in the destructor so a job can never touch a dead processor.

@@ -187,13 +187,14 @@ void ZandersPianoAudioProcessor::applyPreset (int index)
 // ---------------------------------------------------------------------------
 // Sample library (user-supplied). Synth is the default source.
 // ---------------------------------------------------------------------------
-// Publishes `next` to the engine and then releases whatever it replaced.
+// Publishes `next` to the engine and retires whatever it replaced.
 //
-// The audio thread holds only a raw pointer, so the old library must outlive
-// any block that might still be reading it. Rather than leaking every library
-// for the session (a full piano is ~1 GB), the old one is held until the audio
-// thread has certainly moved on, then dropped. A whole buffer is a few ms; a
-// quarter of a second is a very wide margin.
+// The audio thread holds only a raw pointer, so the old library must outlive any
+// block that might still be reading it. A fixed delay does not establish that: a
+// block already in flight can outlast any timeout, and an audio thread suspended
+// mid-callback never finishes at all. So reclamation waits on what the engine
+// actually publishes — blocks completed, and whether any voice still reads a
+// replaced source — and defers rather than guessing when it cannot tell.
 void ZandersPianoAudioProcessor::swapLibrary (std::shared_ptr<SampleLibrary> next)
 {
     std::shared_ptr<SampleLibrary> previous;
@@ -205,8 +206,51 @@ void ZandersPianoAudioProcessor::swapLibrary (std::shared_ptr<SampleLibrary> nex
     }
 
     if (previous != nullptr)
-        juce::Thread::sleep (250);   // let any in-flight block finish
-    // `previous` is released here.
+        retireLibrary (std::move (previous));
+
+    reclaimRetiredLibraries();
+}
+
+void ZandersPianoAudioProcessor::retireLibrary (std::shared_ptr<SampleLibrary> previous)
+{
+    const juce::ScopedLock sl (librarySwapLock);
+    retiredLibraries.push_back (std::move (previous));
+}
+
+void ZandersPianoAudioProcessor::reclaimRetiredLibraries (bool force)
+{
+    std::vector<std::shared_ptr<SampleLibrary>> freeable;
+
+    {
+        const juce::ScopedLock sl (librarySwapLock);
+        if (retiredLibraries.empty()) return;
+
+        if (! force)
+        {
+            // Two completed blocks guarantee one that both began and ended after
+            // the swap, so the engine has observed the new pointer and refreshed
+            // its "still on an old source" flag; a stale flag from before the
+            // swap would read false and free memory still in use.
+            const auto start = engine.blocksRendered();
+            const auto deadline = juce::Time::getMillisecondCounter() + 2000;
+
+            for (;;)
+            {
+                if (engine.blocksRendered() >= start + 2 && ! engine.retiredSourceInUse())
+                    break;
+
+                if (juce::Time::getMillisecondCounter() >= deadline)
+                    return;   // audio thread stopped or still busy: try again next swap
+
+                const juce::ScopedUnlock su (librarySwapLock);
+                juce::Thread::sleep (5);
+            }
+        }
+
+        freeable.swap (retiredLibraries);
+    }
+
+    // Released here, outside the lock.
 }
 
 void ZandersPianoAudioProcessor::autoLoadDefaultLibrary()
@@ -215,16 +259,30 @@ void ZandersPianoAudioProcessor::autoLoadDefaultLibrary()
     if (! folder.isDirectory() || sourceChosenExplicitly.load())
         return;
 
-    loadSampleFolder (folder);
+    performLoad (folder, nextRequestId(), true);
 }
 
 void ZandersPianoAudioProcessor::loadSampleFolder (const juce::File& folder)
+{
+    performLoad (folder, nextRequestId(), false);
+}
+
+void ZandersPianoAudioProcessor::performLoad (const juce::File& folder,
+                                              juce::uint64 requestId,
+                                              bool isAutoLoad)
 {
     loadingSamples.store (true);
 
     auto lib = SampleLibrary::loadShared (folder, SampleLibrary::maxLayersFor (layerBudget));
 
-    if (lib != nullptr && ! lib->isEmpty())
+    // Decoding takes seconds. In that window the host may have restored a saved
+    // session, or the user may have picked a different source — either of which
+    // must win over a load that was already running. Re-check immediately before
+    // publishing, not just on the way in.
+    const bool superseded = latestRequest.load() != requestId
+                         || (isAutoLoad && sourceChosenExplicitly.load());
+
+    if (! superseded && lib != nullptr && ! lib->isEmpty())
     {
         const auto mb = (double) lib->memoryBytes() / (1024.0 * 1024.0);
         sampleSourceDetail = juce::String (lib->numRootNotes()) + " notes, "
@@ -242,7 +300,8 @@ void ZandersPianoAudioProcessor::loadSampleFolder (const juce::File& folder)
 void ZandersPianoAudioProcessor::loadSampleFolderAsync (const juce::File& folder)
 {
     sourceChosenExplicitly.store (true);
-    loaderPool.addJob ([this, folder] { loadSampleFolder (folder); });
+    const auto id = nextRequestId();
+    loaderPool.addJob ([this, folder, id] { performLoad (folder, id, false); });
 }
 
 void ZandersPianoAudioProcessor::setLayerBudget (SampleLibrary::LayerBudget b)
@@ -252,7 +311,10 @@ void ZandersPianoAudioProcessor::setLayerBudget (SampleLibrary::LayerBudget b)
 
     const juce::File folder (sampleFolderPath);
     if (folder.isDirectory())
-        loaderPool.addJob ([this, folder] { loadSampleFolder (folder); });
+    {
+        const auto id = nextRequestId();
+        loaderPool.addJob ([this, folder, id] { performLoad (folder, id, false); });
+    }
 }
 
 juce::String ZandersPianoAudioProcessor::getSampleSourceDetail() const
@@ -263,6 +325,8 @@ juce::String ZandersPianoAudioProcessor::getSampleSourceDetail() const
 void ZandersPianoAudioProcessor::useSynth()
 {
     sourceChosenExplicitly.store (true);
+    nextRequestId();          // supersede any decode still running
+
     sampleSourceName = "Synthesized";
     sampleSourceDetail = {};
     sampleFolderPath = {};
@@ -313,7 +377,8 @@ void ZandersPianoAudioProcessor::setStateInformation (const void* data, int size
             {
                 // Decode off the message/audio thread.
                 const juce::File f (folder);
-                loaderPool.addJob ([this, f] { if (f.isDirectory()) loadSampleFolder (f); });
+                const auto id = nextRequestId();
+                loaderPool.addJob ([this, f, id] { if (f.isDirectory()) performLoad (f, id, false); });
             }
         }
     }

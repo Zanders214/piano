@@ -5,6 +5,7 @@
 #include <vector>
 #include <map>
 #include <memory>
+#include <future>
 
 /*
     SampleLibrary::loadFromFolder — the folder->library decode.
@@ -262,31 +263,71 @@ std::shared_ptr<SampleLibrary> SampleLibrary::loadShared (const juce::File& fold
 {
     static juce::CriticalSection cacheLock;
     static std::map<juce::String, std::weak_ptr<SampleLibrary>> cache;
+    // Decodes currently running, keyed the same way. Without this, instances that
+    // start together (a project with several piano tracks) all miss the cache and
+    // each decode the same library — several gigabytes in flight for a set that
+    // is about 1.2 GB, before the duplicates are discarded again.
+    static std::map<juce::String, std::shared_future<std::shared_ptr<SampleLibrary>>> inFlight;
 
     const juce::String key = folder.getFullPathName() + "|" + juce::String (maxLayers);
 
+    std::promise<std::shared_ptr<SampleLibrary>> promise;
+    std::shared_future<std::shared_ptr<SampleLibrary>> pending;
+    bool decodeHere = false;
+
     {
         const juce::ScopedLock sl (cacheLock);
-        const auto it = cache.find (key);
-        if (it != cache.end())
-            if (auto existing = it->second.lock())
+
+        const auto cached = cache.find (key);
+        if (cached != cache.end())
+            if (auto existing = cached->second.lock())
                 return existing;
+
+        const auto running = inFlight.find (key);
+        if (running != inFlight.end())
+        {
+            pending = running->second;      // someone is already decoding this one
+        }
+        else
+        {
+            pending = promise.get_future().share();
+            inFlight.emplace (key, pending);
+            decodeHere = true;
+        }
     }
 
-    // Decode outside the lock — it takes seconds, and an instance asking for a
-    // different folder must not queue behind this one.
-    std::shared_ptr<SampleLibrary> fresh (loadFromFolder (folder, maxLayers).release());
+    // Wait for the decode already in progress instead of starting a second one.
+    if (! decodeHere)
+        return pending.get();
 
-    const juce::ScopedLock sl (cacheLock);
-    const auto it = cache.find (key);
-    if (it != cache.end())
-        if (auto existing = it->second.lock())
-            return existing;      // another instance won the race; share theirs
+    std::shared_ptr<SampleLibrary> fresh;
+    try
+    {
+        // Outside the lock: it takes seconds, and a different folder must be free
+        // to decode at the same time.
+        fresh = std::shared_ptr<SampleLibrary> (loadFromFolder (folder, maxLayers).release());
+    }
+    catch (...)
+    {
+        {
+            const juce::ScopedLock sl (cacheLock);
+            inFlight.erase (key);
+        }
+        promise.set_value (nullptr);        // never leave waiters blocked
+        throw;
+    }
 
-    // Drop entries whose libraries have already been released.
-    for (auto i = cache.begin(); i != cache.end();)
-        i = i->second.expired() ? cache.erase (i) : std::next (i);
+    {
+        const juce::ScopedLock sl (cacheLock);
 
-    cache[key] = fresh;
+        // Drop entries whose libraries have already been released.
+        for (auto i = cache.begin(); i != cache.end();)
+            i = i->second.expired() ? cache.erase (i) : std::next (i);
+
+        cache[key] = fresh;
+        inFlight.erase (key);
+    }
+
+    promise.set_value (fresh);
     return fresh;
 }

@@ -5,6 +5,7 @@
 #include <vector>
 #include <array>
 #include <map>
+#include <atomic>
 #include <cstdlib>
 
 /**
@@ -115,7 +116,18 @@ public:
     explicit SampleLibrary (std::vector<Note> notesIn, double srcSampleRate, juce::String nameIn)
         : notes (std::move (notesIn)), srcSr (srcSampleRate), name (std::move (nameIn))
     {
+        ++totalConstructed();
         buildIndex();
+    }
+
+    /** How many libraries have been decoded this process. Concurrent requests for
+        the same library are coalesced, so this is what distinguishes one shared
+        decode from several duplicated ones — which wall-clock timing cannot, as
+        duplicates simply run in parallel. */
+    static std::atomic<juce::uint64>& totalConstructed() noexcept
+    {
+        static std::atomic<juce::uint64> count { 0 };
+        return count;
     }
 
     bool         isEmpty()      const noexcept { return notes.empty(); }

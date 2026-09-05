@@ -12,6 +12,8 @@
 #include "SampleLibrary.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
+#include <thread>
+#include <vector>
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <cmath>
@@ -437,6 +439,133 @@ void testSampleLibraryLayers()
     plain.deleteRecursively();
 }
 
+// ---- Swapping the sample source under sounding voices. -------------------
+// Selecting the synth publishes a null source, and switching libraries makes
+// every voice's region index meaningless. Both used to be read straight from
+// the audio thread; the first was a null dereference.
+void testSampleSourceSwapSafety()
+{
+    std::printf ("Sample source swap is safe mid-note:\n");
+    constexpr double sr = 48000.0;
+
+    auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                   .getChildFile ("ZandersPianoSwapTest");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    // Long samples, so a note is still sounding when the source is pulled away.
+    for (int layer : { 1, 8 })
+        writeTestWav (dir.getChildFile ("C4v" + juce::String (layer) + ".wav"),
+                      (int) sr * 3, 2, 0.25f, 261.6f, sr);
+
+    auto libA = SampleLibrary::loadFromFolder (dir, 16);
+    auto libB = SampleLibrary::loadFromFolder (dir, 4);
+    check (libA != nullptr && libB != nullptr && ! libA->isEmpty(), "two libraries loaded");
+
+    auto renderBlocks = [&] (PianoEngine& e, int blocks)
+    {
+        juce::AudioBuffer<float> buf (2, kBlock);
+        bool finite = true;
+        for (int b = 0; b < blocks; ++b)
+        {
+            buf.clear();
+            e.process (buf);
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < kBlock; ++i)
+                    finite &= std::isfinite (buf.getSample (c, i));
+        }
+        return finite;
+    };
+
+    // 1) Sampled note sounding, then the synth is selected (null source).
+    {
+        PianoEngine e; e.prepare (sr, 2, kBlock); e.setParams (defaults());
+        e.setSampleSource (libA.get());
+        e.noteOn (60, 0.8f);
+        check (renderBlocks (e, 20), "sampled note renders finite audio");
+        check (e.activeVoiceCount() == 1, "note is still sounding before the swap");
+
+        e.setSampleSource (nullptr);                 // what useSynth() publishes
+        check (renderBlocks (e, 40), "no crash and finite output after the source is removed");
+        check (e.activeVoiceCount() == 0, "the sampled voice retired itself");
+    }
+
+    // 2) Switching straight from one library to another.
+    {
+        PianoEngine e; e.prepare (sr, 2, kBlock); e.setParams (defaults());
+        e.setSampleSource (libA.get());
+        e.noteOn (60, 0.9f);
+        renderBlocks (e, 20);
+
+        e.setSampleSource (libB.get());
+        check (renderBlocks (e, 40), "no crash switching between libraries mid-note");
+        check (! e.retiredSourceInUse(), "no voice still reads the replaced library");
+
+        // A note started after the swap plays normally on the new library.
+        e.noteOn (64, 0.9f);
+        check (renderBlocks (e, 10), "a note started after the swap renders finite audio");
+        check (e.activeVoiceCount() >= 1, "new note sounds on the new library");
+    }
+
+    // 3) Installing a library must NOT retire notes just started on it.
+    {
+        PianoEngine e; e.prepare (sr, 2, kBlock); e.setParams (defaults());
+        e.setSampleSource (libA.get());
+        e.noteOn (60, 0.8f);
+        renderBlocks (e, 30);
+        check (e.activeVoiceCount() == 1, "note survives the first block after install");
+    }
+
+    dir.deleteRecursively();
+}
+
+// ---- Concurrent requests for one library decode it once. -----------------
+void testConcurrentLoadCoalescing()
+{
+    std::printf ("Concurrent loads share one decode:\n");
+    constexpr double srate = 48000.0;
+
+    auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                   .getChildFile ("ZandersPianoConcurrentTest");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    for (int layer : { 1, 8 })
+        writeTestWav (dir.getChildFile ("C4v" + juce::String (layer) + ".wav"), 24000, 2, 0.3f, 261.6f, srate);
+
+    const auto before = SampleLibrary::totalConstructed().load();
+
+    constexpr int kThreads = 6;
+    std::vector<std::shared_ptr<SampleLibrary>> results ((size_t) kThreads);
+    std::vector<std::thread> threads;
+    for (int i = 0; i < kThreads; ++i)
+        threads.emplace_back ([&results, &dir, i] { results[(size_t) i] = SampleLibrary::loadShared (dir, 16); });
+    for (auto& t : threads) t.join();
+
+    const auto decoded = SampleLibrary::totalConstructed().load() - before;
+
+    bool allSame = true, allValid = true;
+    for (const auto& r : results)
+    {
+        allValid &= (r != nullptr && ! r->isEmpty());
+        allSame  &= (r == results.front());
+    }
+
+    check (allValid, "every thread got a usable library");
+    check (allSame, "every thread got the same object");
+    check (decoded == 1, "the library was decoded exactly once for "
+                             + std::to_string (kThreads) + " concurrent requests (was "
+                             + std::to_string ((unsigned long long) decoded) + ")");
+
+    // A different budget is a different library and still decodes on its own.
+    const auto before2 = SampleLibrary::totalConstructed().load();
+    auto light = SampleLibrary::loadShared (dir, 1);
+    check (light != nullptr && light != results.front(), "a different budget is a distinct library");
+    check (SampleLibrary::totalConstructed().load() - before2 == 1, "and decodes independently");
+
+    results.clear();
+    light.reset();
+    dir.deleteRecursively();
+}
+
 int main()
 {
     std::printf ("PianoEngine unit tests\n======================\n");
@@ -454,6 +583,8 @@ int main()
     testSpectrumPublish();
     testFullCycleBounded();
     testSampleLibraryLayers();
+    testSampleSourceSwapSafety();
+    testConcurrentLoadCoalescing();
 
     std::printf ("======================\n%s\n",
                  failures == 0 ? "ALL TESTS PASSED" : "TESTS FAILED");

@@ -97,6 +97,7 @@ public:
 
         fifoIndex = 0;
         outLevelDb.store (-100.0f, std::memory_order_relaxed);
+        oldSourceInUse.store (false, std::memory_order_release);
         reset();
     }
 
@@ -164,7 +165,27 @@ public:
 
     void setSampleSource (const SampleSource* src) noexcept
     {
-        sampleSource.store (src, std::memory_order_relaxed);
+        sampleSource.store (src, std::memory_order_release);
+    }
+
+    // ---- reclamation handshake (read from the loader thread) ------------------
+    // The audio thread holds only a raw sample-source pointer, so a library can
+    // only be freed once we know no callback is still reading it. A timeout
+    // cannot establish that — a block already in flight can outlast any delay,
+    // and a suspended audio thread never finishes at all — so the engine
+    // publishes what the loader actually needs to know instead.
+
+    /** Blocks completed since the engine was prepared. */
+    juce::uint64 blocksRendered() const noexcept
+    {
+        return blockCount.load (std::memory_order_acquire);
+    }
+
+    /** True if any sounding voice still reads a source other than the current
+        one. While this holds, the previous library must stay alive. */
+    bool retiredSourceInUse() const noexcept
+    {
+        return oldSourceInUse.load (std::memory_order_acquire);
     }
 
     // ---- audio ---------------------------------------------------------------
@@ -179,12 +200,23 @@ public:
         juce::FloatVectorOperations::clear (dryL, n);
         juce::FloatVectorOperations::clear (dryR, n);
 
-        const auto* src = sampleSource.load (std::memory_order_relaxed);
+        const auto* src = sampleSource.load (std::memory_order_acquire);
+
+        // 0) Retire any voice still playing a library that is no longer current.
+        // A region index only means something to the library it came from, so
+        // such a voice must not be re-pointed at the new one. It keeps playing
+        // its own (still-alive) source as it fades, so the switch doesn't click.
+        // Comparing per voice rather than tracking "the source changed" matters:
+        // the latter also fires on the first block after a library is installed,
+        // which would retire the notes that had just been started on it.
+        for (auto& v : voices)
+            if (v.isActive() && v.usesSamples() && v.source() != src)
+                v.fadeOutNow (kSourceSwapFade);
 
         // 1) Sum the voices (each pans itself).
         for (auto& v : voices)
             if (v.isActive())
-                v.renderAdd (dryL, dryR, n, src);
+                v.renderAdd (dryL, dryR, n);
 
         // 2) Pedal / key mechanical noise (subtle).
         renderNoise (dryL, dryR, n);
@@ -263,9 +295,21 @@ public:
             pushFft (mono);
         }
 
-        // 7) Publish telemetry.
+        // 7) Publish telemetry, and tell the loader whether any voice is still
+        // reading a library that has since been replaced.
         publishLevels();
         publishOutput (sumSq, n);
+
+        bool stillOnOldSource = false;
+        for (const auto& v : voices)
+            if (v.isActive() && v.usesSamples() && v.source() != src)
+            {
+                stillOnOldSource = true;
+                break;
+            }
+
+        oldSourceInUse.store (stillOnOldSource, std::memory_order_release);
+        blockCount.fetch_add (1, std::memory_order_release);
     }
 
     // ---- live UI state (read from the message thread) ------------------------
@@ -425,7 +469,8 @@ private:
         }
     }
 
-    static constexpr float kMasterGain = 0.9f;
+    static constexpr float  kMasterGain     = 0.9f;
+    static constexpr double kSourceSwapFade = 0.015;   // retiring a sampled voice
 
     static constexpr int kFftOrder = 10;
     static constexpr int kFftSize  = 1 << kFftOrder;
@@ -454,6 +499,8 @@ private:
     juce::uint32 noiseRng = 0x1234abcdu;
 
     std::atomic<const SampleSource*> sampleSource { nullptr };
+    std::atomic<juce::uint64> blockCount { 0 };
+    std::atomic<bool> oldSourceInUse { false };
 
     // Published UI telemetry.
     std::atomic<float> outLevelDb { -100.0f };
