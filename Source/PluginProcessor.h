@@ -63,6 +63,9 @@ public:
         them. Decode is synchronous and can take tens of seconds for a full
         multi-layer piano — call from a background thread (the editor does). */
     void loadSampleFolder (const juce::File& folder);
+
+    /** Queues a user-chosen folder for decoding on the loader thread. */
+    void loadSampleFolderAsync (const juce::File& folder);
     void useSynth();
     juce::String getSampleSourceName() const;
 
@@ -114,6 +117,16 @@ private:
     std::atomic<bool> loadingSamples { false };
 
     void swapLibrary (std::shared_ptr<SampleLibrary> next);
+    void autoLoadDefaultLibrary();
+
+    // Sample decoding runs here, never on the message or audio thread. The pool
+    // is drained in the destructor so a job can never touch a dead processor.
+    juce::ThreadPool loaderPool { 1 };
+
+    // Set once the source is chosen deliberately — by the user, or by a restored
+    // session. Stops the startup auto-load from overriding that choice if it
+    // finishes later.
+    std::atomic<bool> sourceChosenExplicitly { false };
 
     SampleLibrary::LayerBudget layerBudget = SampleLibrary::LayerBudget::Full;
     juce::String sampleSourceName;

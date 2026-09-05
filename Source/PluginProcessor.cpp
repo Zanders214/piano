@@ -48,10 +48,18 @@ ZandersPianoAudioProcessor::ZandersPianoAudioProcessor()
 
     apvts.addParameterListener (ParamID::preset, this);
     sampleSourceName = "Synthesized";
+
+    // If a library is installed, start on it rather than on the fallback synth.
+    // Decoding takes seconds, so it happens on the pool; a restored session or a
+    // deliberate user choice cancels it (see sourceChosenExplicitly).
+    if (SampleLibrary::defaultFolder().isDirectory())
+        loaderPool.addJob ([this] { autoLoadDefaultLibrary(); });
 }
 
 ZandersPianoAudioProcessor::~ZandersPianoAudioProcessor()
 {
+    // Wait for any in-flight decode before the members it touches are destroyed.
+    loaderPool.removeAllJobs (true, 30000);
     apvts.removeParameterListener (ParamID::preset, this);
 }
 
@@ -201,11 +209,20 @@ void ZandersPianoAudioProcessor::swapLibrary (std::shared_ptr<SampleLibrary> nex
     // `previous` is released here.
 }
 
+void ZandersPianoAudioProcessor::autoLoadDefaultLibrary()
+{
+    const auto folder = SampleLibrary::defaultFolder();
+    if (! folder.isDirectory() || sourceChosenExplicitly.load())
+        return;
+
+    loadSampleFolder (folder);
+}
+
 void ZandersPianoAudioProcessor::loadSampleFolder (const juce::File& folder)
 {
     loadingSamples.store (true);
 
-    auto lib = SampleLibrary::loadFromFolder (folder, SampleLibrary::maxLayersFor (layerBudget));
+    auto lib = SampleLibrary::loadShared (folder, SampleLibrary::maxLayersFor (layerBudget));
 
     if (lib != nullptr && ! lib->isEmpty())
     {
@@ -216,10 +233,16 @@ void ZandersPianoAudioProcessor::loadSampleFolder (const juce::File& folder)
                                            : juce::String (mb, 0) + " MB");
         sampleSourceName = lib->getName();
         sampleFolderPath = folder.getFullPathName();
-        swapLibrary (std::move (lib));
+        swapLibrary (lib);
     }
 
     loadingSamples.store (false);
+}
+
+void ZandersPianoAudioProcessor::loadSampleFolderAsync (const juce::File& folder)
+{
+    sourceChosenExplicitly.store (true);
+    loaderPool.addJob ([this, folder] { loadSampleFolder (folder); });
 }
 
 void ZandersPianoAudioProcessor::setLayerBudget (SampleLibrary::LayerBudget b)
@@ -229,7 +252,7 @@ void ZandersPianoAudioProcessor::setLayerBudget (SampleLibrary::LayerBudget b)
 
     const juce::File folder (sampleFolderPath);
     if (folder.isDirectory())
-        juce::Thread::launch ([this, folder] { loadSampleFolder (folder); });
+        loaderPool.addJob ([this, folder] { loadSampleFolder (folder); });
 }
 
 juce::String ZandersPianoAudioProcessor::getSampleSourceDetail() const
@@ -239,6 +262,7 @@ juce::String ZandersPianoAudioProcessor::getSampleSourceDetail() const
 
 void ZandersPianoAudioProcessor::useSynth()
 {
+    sourceChosenExplicitly.store (true);
     sampleSourceName = "Synthesized";
     sampleSourceDetail = {};
     sampleFolderPath = {};
@@ -279,12 +303,17 @@ void ZandersPianoAudioProcessor::setStateInformation (const void* data, int size
             layerBudget = (SampleLibrary::LayerBudget) juce::jlimit (
                               0, 2, (int) tree.getProperty ("layerBudget", (int) SampleLibrary::LayerBudget::Full));
 
+            // A restored session records what the user chose, including "synth",
+            // so it overrides the startup auto-load.
+            if (tree.hasProperty ("sampleFolder"))
+                sourceChosenExplicitly.store (true);
+
             const juce::String folder = tree.getProperty ("sampleFolder", juce::String());
             if (folder.isNotEmpty())
             {
                 // Decode off the message/audio thread.
-                juce::File f (folder);
-                juce::Thread::launch ([this, f] { if (f.isDirectory()) loadSampleFolder (f); });
+                const juce::File f (folder);
+                loaderPool.addJob ([this, f] { if (f.isDirectory()) loadSampleFolder (f); });
             }
         }
     }

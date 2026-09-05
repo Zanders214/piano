@@ -185,6 +185,22 @@ public:
         juce_audio_formats). */
     static std::unique_ptr<SampleLibrary> loadFromFolder (const juce::File& folder, int maxLayers);
 
+    /** As loadFromFolder, but decoded libraries are shared process-wide: several
+        plugin instances pointed at the same folder and budget share one copy
+        instead of each holding its own gigabyte. The cache holds weak
+        references, so the memory is freed once the last instance drops it. */
+    static std::shared_ptr<SampleLibrary> loadShared (const juce::File& folder, int maxLayers);
+
+    /** The library installed alongside the plugin, if any — loaded automatically
+        so a fresh instance is a real piano rather than the fallback synth.
+        Returns a non-existent File when nothing is installed. */
+    static juce::File defaultFolder();
+
+    /** Root of the plugin's own support folder. On macOS JUCE's
+        userApplicationDataDirectory is ~/Library, not ~/Library/Application
+        Support, so the extra segment has to be added by hand there. */
+    static juce::File supportFolder();
+
 private:
     static constexpr int   kVelBands = 32;   // velocity resolution of the lookup table
     static constexpr float kPcmScale = 1.0f / 32768.0f;

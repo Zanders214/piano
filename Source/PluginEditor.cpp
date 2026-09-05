@@ -912,8 +912,7 @@ void ZandersPianoAudioProcessorEditor::chooseSampleFolder()
 {
     chooser = std::make_unique<juce::FileChooser> (
         "Select a folder of piano samples (named by note, e.g. C4.wav or A0v12.flac)",
-        juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-            .getChildFile ("Zanders Audio/Zanders Piano/Samples"),
+        SampleLibrary::supportFolder().getChildFile ("Samples"),
         juce::String());
 
     const auto flags = juce::FileBrowserComponent::openMode
@@ -923,6 +922,6 @@ void ZandersPianoAudioProcessorEditor::chooseSampleFolder()
     {
         const auto folder = fc.getResult();
         if (folder.isDirectory())
-            juce::Thread::launch ([this, folder] { processorRef.loadSampleFolder (folder); });
+            processorRef.loadSampleFolderAsync (folder);
     });
 }

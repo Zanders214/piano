@@ -3,6 +3,8 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <algorithm>
 #include <vector>
+#include <map>
+#include <memory>
 
 /*
     SampleLibrary::loadFromFolder — the folder->library decode.
@@ -228,3 +230,63 @@ std::unique_ptr<SampleLibrary> SampleLibrary::loadFromFolder (const juce::File& 
     return std::make_unique<SampleLibrary> (std::move (notes), srcSr, folder.getFileName());
 }
 
+
+juce::File SampleLibrary::supportFolder()
+{
+    auto root = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+
+   #if JUCE_MAC
+    // ~/Library -> ~/Library/Application Support
+    root = root.getChildFile ("Application Support");
+   #endif
+
+    return root.getChildFile ("Zanders Audio").getChildFile ("Zanders Piano");
+}
+
+juce::File SampleLibrary::defaultFolder()
+{
+    const auto samples = supportFolder().getChildFile ("Samples");
+
+    const auto preferred = samples.getChildFile ("Salamander");
+    if (preferred.isDirectory()) return preferred;
+
+    // Otherwise the first sub-folder that actually holds audio.
+    for (const auto& d : samples.findChildFiles (juce::File::findDirectories, false))
+        if (d.findChildFiles (juce::File::findFiles, false, "*.wav;*.aif;*.aiff;*.flac").size() > 0)
+            return d;
+
+    return {};
+}
+
+std::shared_ptr<SampleLibrary> SampleLibrary::loadShared (const juce::File& folder, int maxLayers)
+{
+    static juce::CriticalSection cacheLock;
+    static std::map<juce::String, std::weak_ptr<SampleLibrary>> cache;
+
+    const juce::String key = folder.getFullPathName() + "|" + juce::String (maxLayers);
+
+    {
+        const juce::ScopedLock sl (cacheLock);
+        const auto it = cache.find (key);
+        if (it != cache.end())
+            if (auto existing = it->second.lock())
+                return existing;
+    }
+
+    // Decode outside the lock — it takes seconds, and an instance asking for a
+    // different folder must not queue behind this one.
+    std::shared_ptr<SampleLibrary> fresh (loadFromFolder (folder, maxLayers).release());
+
+    const juce::ScopedLock sl (cacheLock);
+    const auto it = cache.find (key);
+    if (it != cache.end())
+        if (auto existing = it->second.lock())
+            return existing;      // another instance won the race; share theirs
+
+    // Drop entries whose libraries have already been released.
+    for (auto i = cache.begin(); i != cache.end();)
+        i = i->second.expired() ? cache.erase (i) : std::next (i);
+
+    cache[key] = fresh;
+    return fresh;
+}

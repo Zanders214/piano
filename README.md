@@ -71,10 +71,24 @@ block through `std::atomic` and read lock-free by the editor.
 
 ### Sound source
 
-By default the plugin is the built-in synth. Click the **GRAND** pill in the header to pick
-the sound source:
+If a library is installed at
 
-- **Synthesized (built-in)** — the default voice; no assets needed.
+    ~/Library/Application Support/Zanders Audio/Zanders Piano/Samples/<name>     (macOS)
+    %APPDATA%/Zanders Audio/Zanders Piano/Samples/<name>                          (Windows)
+
+a fresh plugin instance loads it automatically (a folder named `Salamander` is preferred,
+otherwise the first sub-folder containing audio), so a new track is a real piano rather than
+the fallback synth. Decoding runs on a background thread — the instance reports
+`Synthesized` for the couple of seconds it takes. A saved session always wins over the
+auto-load, so choosing **Synthesized** sticks.
+
+Decoded libraries are shared process-wide: several instances pointed at the same folder and
+budget share one copy rather than each holding its own gigabyte, and the memory is released
+once the last instance drops it.
+
+Click the **GRAND** pill in the header to change the sound source:
+
+- **Synthesized (built-in)** — the fallback voice; no assets needed.
 - **Load sample folder…** — choose a folder of `.wav` / `.aif` / `.flac` files named by note
   (a MIDI number, or a name like `C4` / `A#3` / `Gb2`; `C4` = MIDI 60), optionally with a
   trailing velocity layer: `A0v1.flac` … `C8v16.flac`. The nearest root note is
