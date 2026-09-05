@@ -1,10 +1,19 @@
 name: Build
 
 on:
+  # Only the long-lived branches build on push. Without this restriction, pushing
+  # a feature branch and opening its pull request both fire, building the same
+  # commit twice over (three OS jobs each time).
   push:
-    branches: ["**"]
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
+
+# Pushing again to a branch supersedes whatever is still running for it, so a
+# quick follow-up commit doesn't leave a stale build burning runner minutes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
