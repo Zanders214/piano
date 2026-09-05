@@ -22,7 +22,9 @@ public:
     ~ZandersPianoAudioProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
-    void releaseResources() override {}
+    // No processBlock can run between releaseResources() and the next
+    // prepareToPlay, so anything still retired can be freed unconditionally.
+    void releaseResources() override { reclaimRetiredLibraries (true); }
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
@@ -59,11 +61,26 @@ public:
     bool  isSustainActive() const noexcept      { return engine.getSustainHeld(); }
 
     // ---- Sample library (user-supplied; synth is the default) ----------------
-    /** Decodes a folder of WAV/AIFF samples and switches the voices to play them.
-        Decode is synchronous — call from a background thread (the editor does). */
+    /** Decodes a folder of WAV/AIFF/FLAC samples and switches the voices to play
+        them. Decode is synchronous and can take tens of seconds for a full
+        multi-layer piano — call from a background thread (the editor does). */
     void loadSampleFolder (const juce::File& folder);
+
+    /** Queues a user-chosen folder for decoding on the loader thread. */
+    void loadSampleFolderAsync (const juce::File& folder);
     void useSynth();
     juce::String getSampleSourceName() const;
+
+    /** How many velocity layers a sampled library keeps in memory. Changing it
+        reloads the current folder (on a background thread). */
+    SampleLibrary::LayerBudget getLayerBudget() const noexcept { return layerBudget; }
+    void setLayerBudget (SampleLibrary::LayerBudget b);
+
+    /** True while a sample folder is being decoded. */
+    bool isLoadingSamples() const noexcept { return loadingSamples.load(); }
+
+    /** One-line description of the loaded library for the UI (layers, RAM). */
+    juce::String getSampleSourceDetail() const;
 
     static constexpr int kNumPresets = 4;
 
@@ -93,10 +110,45 @@ private:
     std::atomic<int>  pendingPreset { -1 };
     std::atomic<bool> restoringState { false };   // suppresses preset re-apply during state recall
 
-    // Loaded sample libraries are kept alive for the session so the audio thread
-    // never reads a freed one after a swap.
-    std::vector<std::shared_ptr<SampleLibrary>> loadedLibraries;
+    // The library the engine is currently reading, plus the one it read before.
+    // A full piano is ~1 GB, so these cannot simply accumulate for the session:
+    // after a swap the previous library is held only until the audio thread is
+    // certain to have picked up the new pointer, then released (see swapLibrary).
+    std::shared_ptr<SampleLibrary> currentLibrary;
+    juce::CriticalSection librarySwapLock;
+    std::atomic<bool> loadingSamples { false };
+
+    void swapLibrary (std::shared_ptr<SampleLibrary> next);
+    void autoLoadDefaultLibrary();
+
+    /** Decodes `folder` and publishes it, unless a newer request has superseded
+        this one meanwhile — a full library takes seconds, and a restored session
+        or a user choice that lands during that window must win. */
+    void performLoad (const juce::File& folder, juce::uint64 requestId, bool isAutoLoad);
+    juce::uint64 nextRequestId() noexcept { return latestRequest.fetch_add (1) + 1; }
+
+    /** Hands a replaced library to the reclaim list, then frees whatever the
+        audio thread has demonstrably finished with. `force` skips the handshake
+        and is only valid when no audio callback can be running (releaseResources,
+        destruction). */
+    void retireLibrary (std::shared_ptr<SampleLibrary> previous);
+    void reclaimRetiredLibraries (bool force = false);
+
+    std::vector<std::shared_ptr<SampleLibrary>> retiredLibraries;
+    std::atomic<juce::uint64> latestRequest { 0 };
+
+    // Sample decoding runs here, never on the message or audio thread. The pool
+    // is drained in the destructor so a job can never touch a dead processor.
+    juce::ThreadPool loaderPool { 1 };
+
+    // Set once the source is chosen deliberately — by the user, or by a restored
+    // session. Stops the startup auto-load from overriding that choice if it
+    // finishes later.
+    std::atomic<bool> sourceChosenExplicitly { false };
+
+    SampleLibrary::LayerBudget layerBudget = SampleLibrary::LayerBudget::Full;
     juce::String sampleSourceName;
+    juce::String sampleSourceDetail;
     juce::String sampleFolderPath;          // persisted in plugin state
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZandersPianoAudioProcessor)
