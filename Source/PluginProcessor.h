@@ -102,6 +102,7 @@ private:
     std::atomic<float>* micRoomParam  = nullptr;
     std::atomic<float>* sustainParam  = nullptr;
     std::atomic<float>* monoParam     = nullptr;
+    std::atomic<float>* studioParam   = nullptr;
     std::atomic<float>* perspParam    = nullptr;
 
     bool ccSustain = false;

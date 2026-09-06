@@ -122,6 +122,36 @@ Decoded PCM is stored as 16-bit rather than float, halving memory at a quantisat
 Release/sympathetic-resonance samples and disk streaming are future work; the library is
 loaded fully into memory.
 
+### Studio chain
+
+`Source/StudioChain.h` reproduces the processing rack the user built around this
+plugin in Ableton (`PresetZandersPiano.adg`), so the piano sounds that way out of
+the box. It is on by default and can be switched off from the **GRAND** menu
+(parameter `studioChain`).
+
+The rack was:
+
+    Piano (AU) -> Utility -7.0 dB -> FabFilter Pro-C 2 -> Pro-Q 4 -> Pro-Q 4 -> Utility 0 dB
+
+Those settings were **measured, not parsed**: FabFilter state is proprietary
+binary inside the `.adg`, and a misparse would silently produce the wrong curve.
+Each plugin was loaded in a small host with the exact state Ableton had saved,
+then swept. What it does:
+
+| Stage | Measured |
+|---|---|
+| Compressor | threshold ~-17 dBFS, ratio ~4:1, wide soft knee, fast attack, ~150 ms release, +2.83 dB makeup |
+| EQ | 24 dB/oct high-pass ~126 Hz; broad -1.3 dB scoop near 525 Hz; high shelf to +16.3 dB, half gain ~3.2 kHz |
+
+The reproduction is accurate to **0.29 dB mean (1.5 dB worst)** on the EQ curve
+and **0.07 dB mean (0.27 dB worst)** on the compression curve.
+
+One deliberate deviation: their Utility trimmed -7.0 dB into the compressor, but
+that trim was set against the plugin's older, hotter output. The level has since
+dropped about 3.5 dB, so the chain trims **-3.5 dB** instead — the compressor is
+then driven exactly as hard as it was in the original session. Trimming the full
+-7 dB would under-drive it and lose the sound it was set up to produce.
+
 ### Output stage and levels
 
 The master stage is a gain-riding peak limiter (3 ms attack, 150 ms release,

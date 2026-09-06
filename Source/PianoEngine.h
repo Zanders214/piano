@@ -4,6 +4,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include "PianoVoice.h"
 #include "SampleLibrary.h"
+#include "StudioChain.h"
 #include <atomic>
 #include <array>
 #include <cmath>
@@ -40,6 +41,7 @@ public:
         float pedalNoise = 0.35f, keyNoise = 0.25f;
         float micClose = 0.35f, micMain = 0.85f, micRoom = 0.45f;
         bool  mono = false;
+        bool  studioChain = true;      // the measured Ableton rack; on by default
         Perspective perspective = Perspective::Player;
     };
 
@@ -94,6 +96,7 @@ public:
         reverb.setSampleRate (sr);
         reverb.reset();
         toneL.reset(); toneR.reset();
+        studio.prepare (sr);
 
         limiterGain = 1.0f;
         blockMinLimGain = 1.0f;
@@ -117,6 +120,7 @@ public:
         for (auto& v : voices) v.reset();
         reverb.reset();
         toneL.reset(); toneR.reset();
+        studio.reset();
         for (auto& a : noteLevels) a.store (0.0f, std::memory_order_relaxed);
     }
 
@@ -167,6 +171,7 @@ public:
         smMicMain.setTargetValue (p.micMain);
         smMicRoom.setTargetValue (p.micRoom);
         smMono.setTargetValue (p.mono ? 1.0f : 0.0f);
+        studioChainOn.store (p.studioChain, std::memory_order_relaxed);
         curTone     = p.tone;
         curDynamics = p.dynamics;
         curPedalNoise = p.pedalNoise;
@@ -277,9 +282,28 @@ public:
             toneR.processSamples (dryR, n);
         }
 
-        // 6) Mono + perspective, then write to the host buffer and meter it.
+        // 6) Mono + perspective, the studio chain, then the host buffer.
         const float monoAmt = smMono.skip (n);
         const bool  flip = (perspective == Perspective::Audience);
+
+        // The rack the user built around this plugin sat after the piano's own
+        // voicing and before anything protecting the output, so it goes here.
+        // It reads and writes dryBus in place; the limiter still has the last word.
+        if (studioChainOn.load (std::memory_order_relaxed))
+        {
+            if (flip)
+                for (int i = 0; i < n; ++i) std::swap (dryL[i], dryR[i]);
+
+            if (monoAmt > 0.0f)
+                for (int i = 0; i < n; ++i)
+                {
+                    const float m = 0.5f * (dryL[i] + dryR[i]);
+                    dryL[i] += monoAmt * (m - dryL[i]);
+                    dryR[i] += monoAmt * (m - dryR[i]);
+                }
+
+            studio.process (dryL, dryR, n);
+        }
 
         float* out0 = buffer.getWritePointer (0);
         float* out1 = numOut > 1 ? buffer.getWritePointer (1) : nullptr;
@@ -288,10 +312,14 @@ public:
         for (int i = 0; i < n; ++i)
         {
             float l = dryL[i], r = dryR[i];
-            const float m = 0.5f * (l + r);
-            l = l + monoAmt * (m - l);
-            r = r + monoAmt * (m - r);
-            if (flip) std::swap (l, r);
+
+            if (! studioChainOn.load (std::memory_order_relaxed))
+            {
+                const float m = 0.5f * (l + r);
+                l = l + monoAmt * (m - l);
+                r = r + monoAmt * (m - r);
+                if (flip) std::swap (l, r);
+            }
 
             // Peak limiter: ride the gain instead of bending the waveform. A
             // per-sample waveshaper turns a dense chord into harmonic distortion;
@@ -368,6 +396,9 @@ public:
         return c;
     }
     bool getSustainHeld() const noexcept { return sustainHeld; }
+
+    /** Studio-chain compressor gain reduction, in dB (0 = not compressing). */
+    float getStudioGainReductionDb() const noexcept { return studio.gainReductionDb(); }
 
 private:
     PianoVoice& allocateVoice() noexcept
@@ -552,6 +583,8 @@ private:
     juce::AudioBuffer<float> dryBus;
     juce::Reverb reverb;
     juce::IIRFilter toneL, toneR;
+    StudioChain studio;
+    std::atomic<bool> studioChainOn { true };
 
     static constexpr double kRetriggerFade = 0.012;   // re-struck key, seconds
     static constexpr float  kPedalLpCoef    = 0.20f;  // ~1.5 kHz one-pole @ 44.1k
