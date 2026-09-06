@@ -50,9 +50,10 @@ public:
     /** Voices below this level fade out and free themselves (~-56 dBFS). */
     static constexpr float kCullLevel = 0.0015f;
 
-    void prepare (double sampleRate) noexcept
+    void prepare (double sampleRate, juce::uint32 seed) noexcept
     {
         sr = sampleRate;
+        rng = seed | 1u;      // per voice: see the phase comment in buildPartials
         reset();
     }
 
@@ -72,7 +73,9 @@ public:
         numPartials = 0;
         unisonCount = 0;
         hammerSamplesLeft = 0;
-        rng = 0x9e3779b9u;
+        // rng deliberately survives: it is the voice's own stream, seeded once in
+        // prepare(). Resetting it here would make every voice draw the same
+        // "random" phases again and re-align them.
     }
 
     bool  isActive()    const noexcept { return state != State::Idle; }
@@ -364,16 +367,24 @@ private:
             const double w = juce::MathConstants<double>::twoPi * fn / sr;
             cosStep[u] = (float) std::cos (w);
             sinStep[u] = (float) std::sin (w);
-            cosPh[u]   = 1.0f;   // phase starts at 0 -> output (sin) starts at 0
-            sinPh[u]   = 0.0f;
+            // Random starting phase. With every partial of every voice starting at
+            // zero, voices summed almost coherently: a 2-note chord peaked +5.4 dB
+            // over one note where incoherent summing gives +3, so chords hit the
+            // limiter far earlier than their loudness warranted. Real strings are
+            // not phase-locked either. The smoothstep attack still starts the
+            // envelope at zero, so a non-zero starting sample cannot click.
+            const float phase = nextPhase();
+            cosPh[u]   = std::cos (phase);
+            sinPh[u]   = std::sin (phase);
 
             if (n < kUnisonPartials)
             {
                 const double w2 = w * detuneRatio;
                 cosStep2[u] = (float) std::cos (w2);
                 sinStep2[u] = (float) std::sin (w2);
-                cosPh2[u]   = 1.0f;
-                sinPh2[u]   = 0.0f;
+                const float phase2 = nextPhase();
+                cosPh2[u]   = std::cos (phase2);
+                sinPh2[u]   = std::sin (phase2);
             }
 
             ++numPartials;
@@ -407,6 +418,11 @@ private:
         return 440.0 * std::pow (2.0, (double) (n - 69) / 12.0);
     }
 
+    float nextPhase() noexcept
+    {
+        return (whiteNoise() * 0.5f + 0.5f) * juce::MathConstants<float>::twoPi;
+    }
+
     float whiteNoise() noexcept
     {
         rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;   // xorshift32
@@ -421,7 +437,7 @@ private:
 
     // Sampled mode: the velocity layers carry the dynamics, so the per-voice
     // level is close to flat and the dynamics knob only trims it.
-    static constexpr float  kSampleGain    = 0.85f;
+    static constexpr float  kSampleGain    = 0.45f;
     static constexpr float  kSampleVelTrim = 0.35f;
 
     // Double decay: most of the energy falls away quickly, a fifth of it rings on.

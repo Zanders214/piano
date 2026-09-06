@@ -71,7 +71,12 @@ public:
         sr = sampleRate;
         numOut = juce::jmax (1, numChannels);
 
-        for (auto& v : voices) v.prepare (sampleRate);
+        // Distinct seed per voice: voices must not draw identical phase/noise
+        // sequences, or they re-align and sum coherently.
+        {
+            juce::uint32 i = 0;
+            for (auto& v : voices) v.prepare (sampleRate, 0x9e3779b9u + (i++) * 2654435761u);
+        }
 
         const double ramp = 0.04;   // 40 ms parameter glide
         smReverb.reset (sr, ramp);   smTone.reset (sr, ramp);
@@ -89,6 +94,12 @@ public:
         reverb.setSampleRate (sr);
         reverb.reset();
         toneL.reset(); toneR.reset();
+
+        limiterGain = 1.0f;
+        blockMinLimGain = 1.0f;
+        minLimiterGain.store (1.0f, std::memory_order_relaxed);
+        limAttack  = 1.0f - (float) std::exp (-1.0 / (kLimitAttackSecs  * sr));
+        limRelease = 1.0f - (float) std::exp (-1.0 / (kLimitReleaseSecs * sr));
 
         pedalNoiseTotal = juce::jmax (1, (int) (0.040 * sr));
         keyNoiseTotal   = juce::jmax (1, (int) (0.015 * sr));
@@ -282,10 +293,25 @@ public:
             r = r + monoAmt * (m - r);
             if (flip) std::swap (l, r);
 
-            // Master soft-clip: keeps a dense chord bounded (and click-free) without
-            // a brickwall limiter; near-linear at the levels a few notes produce.
-            l = std::tanh (l * kMasterGain);
-            r = std::tanh (r * kMasterGain);
+            // Peak limiter: ride the gain instead of bending the waveform. A
+            // per-sample waveshaper turns a dense chord into harmonic distortion;
+            // a smoothed gain keeps the shape and simply makes it quieter. Linked
+            // across channels so the stereo image doesn't shift when it engages.
+            l *= kMasterGain;
+            r *= kMasterGain;
+
+            const float peak   = juce::jmax (std::abs (l), std::abs (r));
+            const float target = peak > kLimitThreshold ? kLimitThreshold / peak : 1.0f;
+            limiterGain += (target < limiterGain ? limAttack : limRelease) * (target - limiterGain);
+            blockMinLimGain = juce::jmin (blockMinLimGain, limiterGain);
+
+            l *= limiterGain;
+            r *= limiterGain;
+
+            // Safety net for the limiter's attack overshoot. Linear below its
+            // threshold, so in normal playing it does nothing at all.
+            l = softClip (l);
+            r = softClip (r);
 
             if (out1 != nullptr) { out0[i] = l; out1[i] = r; }
             else                   out0[i] = 0.5f * (l + r);
@@ -299,6 +325,9 @@ public:
         // reading a library that has since been replaced.
         publishLevels();
         publishOutput (sumSq, n);
+
+        minLimiterGain.store (blockMinLimGain, std::memory_order_relaxed);
+        blockMinLimGain = 1.0f;
 
         bool stillOnOldSource = false;
         for (const auto& v : voices)
@@ -314,6 +343,14 @@ public:
 
     // ---- live UI state (read from the message thread) ------------------------
     float getOutputLevelDb() const noexcept { return outLevelDb.load (std::memory_order_relaxed); }
+
+    /** Limiter gain reduction over the last block, in dB (0 = not engaged, i.e.
+        the signal passed through untouched). */
+    float getLimiterReductionDb() const noexcept
+    {
+        const float g = minLimiterGain.load (std::memory_order_relaxed);
+        return g >= 1.0f ? 0.0f : 20.0f * std::log10 (juce::jmax (1.0e-6f, g));
+    }
     float getNoteLevel (int midiNote) const noexcept
     {
         return (midiNote >= 0 && midiNote < 128) ? noteLevels[(size_t) midiNote].load (std::memory_order_relaxed) : 0.0f;
@@ -469,7 +506,30 @@ private:
         }
     }
 
-    static constexpr float  kMasterGain     = 0.9f;
+    /** Catches genuine overs without touching anything below the threshold.
+
+        A bare tanh() is nonlinear *everywhere* — at -6 dBFS it already bends the
+        waveform by half a dB, and the odd harmonics that produces read as grit on
+        a piano. This is exactly linear up to kClipCeiling and only curves above
+        it, so ordinary playing passes through untouched and a dense fortissimo
+        chord is rounded off instead of clipped. */
+    static float softClip (float x) noexcept
+    {
+        const float a = std::abs (x);
+        if (a <= kClipThreshold) return x;
+
+        const float over    = (a - kClipThreshold) / kClipRange;
+        const float shaped  = kClipThreshold + kClipRange * std::tanh (over);
+        return x < 0.0f ? -shaped : shaped;
+    }
+
+    static constexpr float  kMasterGain     = 1.0f;
+    static constexpr float  kClipThreshold  = 0.92f;   // safety net only
+    static constexpr float  kClipRange      = 1.0f - kClipThreshold;
+
+    static constexpr float  kLimitThreshold   = 0.85f;   // -1.4 dBFS
+    static constexpr double kLimitAttackSecs  = 0.003;
+    static constexpr double kLimitReleaseSecs = 0.15;
     static constexpr double kSourceSwapFade = 0.015;   // retiring a sampled voice
 
     static constexpr int kFftOrder = 10;
@@ -484,6 +544,10 @@ private:
     float curTone = 0.6f, curDynamics = 0.7f, curPedalNoise = 0.35f, curKeyNoise = 0.25f;
     bool  sustainHeld = false;
     Perspective perspective = Perspective::Player;
+
+    float limiterGain = 1.0f, limAttack = 1.0f, limRelease = 1.0f;
+    float blockMinLimGain = 1.0f;
+    std::atomic<float> minLimiterGain { 1.0f };
 
     juce::AudioBuffer<float> dryBus;
     juce::Reverb reverb;
