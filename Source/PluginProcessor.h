@@ -138,6 +138,10 @@ private:
     std::atomic<bool> loadingSamples { false };
 
     void swapLibrary (std::shared_ptr<SampleLibrary> next);
+
+    /** Records that this folder is the sound source the user (or a restored
+        session) picked, before it has been decoded. */
+    void chooseFolder (const juce::File& folder);
     void autoLoadDefaultLibrary();
 
     /** Decodes `folder` and publishes it, unless a newer request has superseded
@@ -165,6 +169,12 @@ private:
     // finishes later.
     std::atomic<bool> sourceChosenExplicitly { false };
 
+    // What that choice was, for the saved state: the built-in voice, or a folder
+    // (requestedFolderPath, from the moment it is asked for, as decoding it
+    // takes seconds). Neither means nothing was chosen, and the state then
+    // says nothing, so the installed library still loads when it is restored.
+    std::atomic<bool> synthChosen { false };
+
     SampleLibrary::LayerBudget layerBudget = SampleLibrary::LayerBudget::Full;
     // What the source is, for the UI and the saved state. Written by the loader
     // thread when a decode ends and read by the message thread, so always under
@@ -173,6 +183,7 @@ private:
     juce::String sampleSourceName;
     juce::String sampleSourceDetail;
     juce::String sampleFolderPath;          // persisted in plugin state
+    juce::String requestedFolderPath;       // chosen, perhaps still decoding
     std::atomic<juce::uint32> sourceRevision { 0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZandersPianoAudioProcessor)
