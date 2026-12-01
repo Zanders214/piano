@@ -210,6 +210,85 @@ void testSourceKey (ZandersPianoAudioProcessor& p, const juce::File& root)
     check (sourceKeyLegend (*editor) == "SYNTH", "and going back to the built-in voice");
 }
 
+/** A processor's saved state, as the host would store it. */
+std::unique_ptr<juce::XmlElement> savedState (ZandersPianoAudioProcessor& p)
+{
+    juce::MemoryBlock data;
+    p.getStateInformation (data);
+    return juce::AudioProcessor::getXmlFromBinary (data.getData(), (int) data.getSize());
+}
+
+void restoreState (ZandersPianoAudioProcessor& p, const juce::XmlElement& xml)
+{
+    juce::MemoryBlock data;
+    juce::AudioProcessor::copyXmlToBinary (xml, data);
+    p.setStateInformation (data.getData(), (int) data.getSize());
+}
+
+/** Whether a saved state leaves the choice of sound source open: it doesn't
+    record the built-in voice, and never an empty folder. Where a sample library
+    is installed, the start-up load may already have finished, and that folder
+    is then recorded; that is not a choice of the synth either. */
+bool leavesSourceOpen (const juce::XmlElement& state)
+{
+    return ! state.hasAttribute ("soundSource")
+        && (! state.hasAttribute ("sampleFolder") || state.getStringAttribute ("sampleFolder").isNotEmpty());
+}
+
+void testSavedSoundSource (const juce::File& root)
+{
+    std::printf ("The sound source in a saved state:\n");
+    const auto folder = makeSampleFolder (root);
+
+    {
+        ZandersPianoAudioProcessor fresh;
+        const auto state = savedState (fresh);
+        check (state != nullptr && leavesSourceOpen (*state),
+               "a new instance, with nothing chosen yet, records no choice of the built-in voice");
+    }
+
+    std::unique_ptr<juce::XmlElement> synthState, folderState;
+    {
+        ZandersPianoAudioProcessor p;
+        p.useSynth();
+        synthState = savedState (p);
+        check (synthState->getStringAttribute ("soundSource") == "synth" && ! synthState->hasAttribute ("sampleFolder"),
+               "choosing the built-in voice is recorded as that");
+
+        p.loadSampleFolderAsync (folder);
+        folderState = savedState (p);   // straight away: it may still be decoding
+        check (folderState->getStringAttribute ("sampleFolder") == folder.getFullPathName() && ! folderState->hasAttribute ("soundSource"),
+               "choosing a folder is recorded from the moment it is asked for");
+    }
+
+    {
+        ZandersPianoAudioProcessor p;
+        restoreState (p, *folderState);
+        // The loader works through its queue in order, and where a library is
+        // installed its start-up decode (seconds) is ahead of this folder.
+        for (int i = 0; i < 1500 && p.getSampleSourceName() != "Tiny Piano"; ++i)
+            juce::Thread::sleep (20);
+        check (p.getSampleSourceName() == "Tiny Piano", "a state with a folder loads it");
+
+        restoreState (p, *synthState);
+        check (p.getSampleSourceName() == "Synthesized" && savedState (p)->getStringAttribute ("soundSource") == "synth",
+               "a state with the built-in voice goes back to it, and stays that way when saved again");
+    }
+
+    {
+        // What older versions wrote before anything had loaded: an empty folder.
+        // It is not a choice, so it must not pin the plug-in to the built-in voice.
+        ZandersPianoAudioProcessor p;
+        auto old = std::make_unique<juce::XmlElement> (*synthState);
+        old->removeAttribute ("soundSource");
+        old->setAttribute ("sampleFolder", "");
+        restoreState (p, *old);
+        const auto state = savedState (p);
+        check (leavesSourceOpen (*state),
+               "an old state's empty folder leaves the choice open, so the installed library can load");
+    }
+}
+
 void testEditor (ZandersPianoAudioProcessor& p, const juce::File& snapshots)
 {
     std::printf ("Editor:\n");
@@ -320,6 +399,8 @@ int main (int argc, char* argv[])
         testSourceKey (p, root);
         testEditor (p, snapshots);
     }
+
+    testSavedSoundSource (root);
 
     root.deleteRecursively();
     std::printf ("\n%s (%d failure%s)\n", failures == 0 ? "ALL PASSED" : "FAILED", failures, failures == 1 ? "" : "s");

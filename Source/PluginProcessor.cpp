@@ -341,9 +341,17 @@ void ZandersPianoAudioProcessor::performLoad (const juce::File& folder,
 
 void ZandersPianoAudioProcessor::loadSampleFolderAsync (const juce::File& folder)
 {
-    sourceChosenExplicitly.store (true);
+    chooseFolder (folder);
     const auto id = nextRequestId();
     loaderPool.addJob ([this, folder, id] { performLoad (folder, id, false); });
+}
+
+void ZandersPianoAudioProcessor::chooseFolder (const juce::File& folder)
+{
+    sourceChosenExplicitly.store (true);
+    synthChosen.store (false);
+    const juce::ScopedLock sl (sourceInfoLock);
+    requestedFolderPath = folder.getFullPathName();
 }
 
 void ZandersPianoAudioProcessor::setLayerBudget (SampleLibrary::LayerBudget b)
@@ -368,6 +376,7 @@ juce::String ZandersPianoAudioProcessor::getSampleSourceDetail() const
 void ZandersPianoAudioProcessor::useSynth()
 {
     sourceChosenExplicitly.store (true);
+    synthChosen.store (true);
     nextRequestId();          // supersede any decode still running
 
     {
@@ -375,6 +384,7 @@ void ZandersPianoAudioProcessor::useSynth()
         sampleSourceName = "Synthesized";
         sampleSourceDetail = {};
         sampleFolderPath = {};
+        requestedFolderPath = {};
     }
     swapLibrary (nullptr);
     sourceRevision.fetch_add (1);
@@ -389,10 +399,25 @@ juce::String ZandersPianoAudioProcessor::getSampleSourceName() const
 void ZandersPianoAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
+
+    // The sound source, only if one was chosen: a folder (the one loaded, or
+    // the one asked for and still decoding), or the built-in voice. A state
+    // that says neither leaves the choice open, so restoring it still starts on
+    // the installed library. An empty "sampleFolder" used to be written for
+    // both "the synth, on purpose" and "nothing loaded yet", and a state saved
+    // in the seconds before the library had decoded then pinned the plug-in to
+    // the synth for good.
+    state.removeProperty ("sampleFolder", nullptr);
+    state.removeProperty ("soundSource", nullptr);
+    const auto folder = [this]
     {
         const juce::ScopedLock sl (sourceInfoLock);
-        state.setProperty ("sampleFolder", sampleFolderPath, nullptr);
-    }
+        return sampleFolderPath.isNotEmpty() ? sampleFolderPath : requestedFolderPath;
+    }();
+    if (folder.isNotEmpty())
+        state.setProperty ("sampleFolder", folder, nullptr);
+    else if (synthChosen.load())
+        state.setProperty ("soundSource", "synth", nullptr);
     state.setProperty ("layerBudget", (int) layerBudget, nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
@@ -418,18 +443,22 @@ void ZandersPianoAudioProcessor::setStateInformation (const void* data, int size
             layerBudget = (SampleLibrary::LayerBudget) juce::jlimit (
                               0, 2, (int) tree.getProperty ("layerBudget", (int) SampleLibrary::LayerBudget::Full));
 
-            // A restored session records what the user chose, including "synth",
-            // so it overrides the startup auto-load.
-            if (tree.hasProperty ("sampleFolder"))
-                sourceChosenExplicitly.store (true);
-
-            const juce::String folder = tree.getProperty ("sampleFolder", juce::String());
-            if (folder.isNotEmpty())
+            // A restored session that records a choice of sound source overrides
+            // the startup auto-load: a folder that is still there, or the built-in
+            // voice. One that records none (or a folder that has since gone, or
+            // the empty folder older versions wrote before anything had loaded)
+            // leaves it open, and the installed library loads as for a new instance.
+            const juce::File folder (tree.getProperty ("sampleFolder", juce::String()).toString());
+            if (folder.isDirectory())
             {
+                chooseFolder (folder);
                 // Decode off the message/audio thread.
-                const juce::File f (folder);
                 const auto id = nextRequestId();
-                loaderPool.addJob ([this, f, id] { if (f.isDirectory()) performLoad (f, id, false); });
+                loaderPool.addJob ([this, folder, id] { performLoad (folder, id, false); });
+            }
+            else if (tree.getProperty ("soundSource").toString() == "synth")
+            {
+                useSynth();
             }
         }
     }
