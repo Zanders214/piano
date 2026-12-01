@@ -60,8 +60,11 @@ jobs:
           fi
           cmake -B build -DCMAKE_BUILD_TYPE=Release $EXTRA
 
+      # A bare --parallel means "no limit" to make, which starts every compile at
+      # once: with three targets each building JUCE's modules, that ran the Linux
+      # runner out of memory. Four jobs matches the runners' cores.
       - name: Build
-        run: cmake --build build --config Release --parallel
+        run: cmake --build build --config Release --parallel 4
 
       - name: Run unit tests
         run: ctest --test-dir build --build-config Release --output-on-failure

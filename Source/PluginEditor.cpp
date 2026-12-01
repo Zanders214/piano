@@ -1,313 +1,207 @@
 #include "PluginEditor.h"
+#include <array>
 #include <cmath>
 
 namespace
 {
-    // Width of a (possibly kerned) string — JUCE 8 replacement for the deprecated
-    // Font::getStringWidthFloat.
-    float textWidth (const juce::Font& font, const juce::String& text)
+    namespace Draw  = Zanders::Draw;
+    namespace Fonts = Zanders::Fonts;
+
+    constexpr std::array<const char*, 3> micParams {{ "micClose", "micMain", "micRoom" }};
+    constexpr std::array<const char*, 3> micNames  {{ "CLOSE", "MAIN", "ROOM" }};
+    constexpr std::array<const char*, 3> micTips   {{
+        "Close mics: right over the hammers. Dry, direct and narrow.",
+        "Main mics: the piano as a whole. The body of the sound.",
+        "Room mics: the hall around the piano. Wide and reverberant." }};
+
+    constexpr std::array<const char*, 5> faderParams {{ "reverb", "tone", "dynamics", "pedalNoise", "keyNoise" }};
+    constexpr std::array<const char*, 5> faderNames  {{ "REVERB", "TONE", "DYNAMICS", "PEDAL NOISE", "KEY NOISE" }};
+    constexpr std::array<const char*, 5> faderTips   {{
+        "Reverb: how much room is around the piano.",
+        "Tone: from warm to bright.",
+        "Dynamics: how much louder a hard key strike is than a soft one.",
+        "Pedal noise: the level of the sustain pedal's mechanism.",
+        "Key noise: the level of the keys' release noise." }};
+
+    juce::String percent (double value)
     {
-        juce::GlyphArrangement ga;
-        ga.addLineOfText (font, text, 0.0f, 0.0f);
-        return ga.getBoundingBox (0, -1, true).getWidth();
+        return juce::String (juce::roundToInt (value * 100.0)) + "%";
     }
 
-    void drawTracked (juce::Graphics& g, const juce::String& text, juce::Font font,
-                      juce::Colour colour, juce::Rectangle<float> area,
-                      juce::Justification just, float trackingEm = 0.0f)
+    /** A signal LED's brightness for how strongly its signal is working
+        (Zanders LEDStrip): 0 when off, else 0.2 + 1.6 x intensity, capped at 1. */
+    float ledLevel (bool on, float intensity)
     {
-        g.setFont (font.withExtraKerningFactor (trackingEm));
-        g.setColour (colour);
-        g.drawText (text, area, just, false);
+        return on ? juce::jmin (1.0f, 0.2f + 1.6f * juce::jlimit (0.0f, 1.0f, intensity)) : 0.0f;
     }
 
-    // Layered translucent halo behind a rounded rect (the tape-stop glow idiom).
-    void glowRoundedRect (juce::Graphics& g, juce::Rectangle<float> r, float radius,
-                          juce::Colour colour, float spread, int layers)
+    /** A meter segment's colour by where it is on the scale: green, then amber,
+        then red; dim when unlit, so the scale always shows. */
+    juce::Colour meterColour (float u, bool on, const Zanders::Theme& t)
     {
-        for (int i = layers; i >= 1; --i)
+        if (u < 0.6f)  return on ? t.meterLow : t.meterLowOff;
+        if (u < 0.85f) return on ? t.meterMid : t.meterMidOff;
+        return on ? t.meterHigh : t.meterHighOff;
+    }
+
+    /** A label row: the name engraved on the left (legend-section), its value
+        on the right (readout). */
+    void drawLabelRow (juce::Graphics& g, juce::Rectangle<float> row, const juce::String& name,
+                       const juce::String& value, const Zanders::Theme& t, float s)
+    {
+        g.setFont (Fonts::legend (11.0f * s, true, 0.16f));
+        Draw::engravedText (g, name, row, juce::Justification::centredLeft, t.ink, t, s);
+        if (value.isNotEmpty())
         {
-            const float e = (float) i * spread;
-            g.setColour (colour.withMultipliedAlpha (0.12f));
-            g.fillRoundedRectangle (r.expanded (e), radius + e);
+            g.setFont (Fonts::readout (10.0f * s));
+            Draw::engravedText (g, value, row, juce::Justification::centredRight, t.inkMuted, t, s);
         }
     }
 
-    juce::ColourGradient hSpectrum (juce::Rectangle<float> r)
+    /** A horizontal LED meter: one row of segments in a meter window. `lit`
+        says whether the segment centred at u (0 to 1 along the row) is on,
+        `colour` gives its colour. */
+    template <typename Lit, typename Colour>
+    void drawLedRow (juce::Graphics& g, juce::Rectangle<float> window, const Zanders::Theme& t, float s,
+                     Lit&& lit, Colour&& colour)
     {
-        juce::ColourGradient g (piano::cyan, r.getX(), r.getCentreY(),
-                                piano::amber, r.getRight(), r.getCentreY(), false);
-        g.addColour (1.0 / 3.0, piano::violet);
-        g.addColour (2.0 / 3.0, piano::pink);
-        return g;
+        Draw::recess (g, window, 3.0f * s, t.meterWindow, t, s, { true, false });
+
+        const auto  inner = window.reduced (4.0f * s, 3.0f * s);
+        const float seg   = 4.0f * s;
+        const float gap   = 2.0f * s;
+        int count = (int) ((inner.getWidth() + gap) / (seg + gap));
+        if (count % 2 == 0)
+            --count;   // an odd count, so one segment sits on the centre
+        if (count < 1)
+            return;
+        const float left = inner.getCentreX() - ((float) count * (seg + gap) - gap) * 0.5f;
+
+        for (int i = 0; i < count; ++i)
+        {
+            const float u  = ((float) i + 0.5f) / (float) count;
+            const bool  on = lit (u);
+            const auto  c  = colour (u, on);
+            const auto  r  = juce::Rectangle<float> (left + (float) i * (seg + gap), inner.getY(), seg, inner.getHeight());
+            if (on)
+            {
+                g.setColour (c.withAlpha (0.22f));
+                g.fillRect (r.expanded (1.0f * s));
+            }
+            g.setColour (c);
+            g.fillRect (r);
+        }
+    }
+
+    /** Where a frequency sits along the spectrum meter, 0 to 1 (its columns are log-spaced). */
+    float spectrumPosition (double hz)
+    {
+        return (float) (std::log (hz / PianoEngine::kSpectrumLoHz)
+                        / std::log (PianoEngine::kSpectrumHiHz / PianoEngine::kSpectrumLoHz));
     }
 }
 
 // ===========================================================================
-// SUSTAIN button
+// Push key
 // ===========================================================================
-void SustainButton::paintButton (juce::Graphics& g, bool, bool shouldDrawDown)
+void LampKey::paintButton (juce::Graphics& g, bool shouldDrawHighlighted, bool shouldDrawDown)
 {
-    auto b = getLocalBounds().toFloat();
-    const float s = b.getHeight() / 48.0f;
-    const float radius = 12.0f * s;
-    const bool on = isEngaged();
+    const auto& t = Zanders::theme();
+    const auto  b = getLocalBounds().toFloat();
+    const float s = b.getHeight() / 20.0f;   // an 18 px key plus room for its shadow
+    const auto  key = juce::Rectangle<float> (b.getX() + 0.5f * s, b.getY() + 0.5f * s, b.getWidth() - s, 18.0f * s);
 
-    if (on)
-        glowRoundedRect (g, b, radius, piano::brand, 2.0f * s, 4);
-
-    if (on)
-        g.setGradientFill (juce::ColourGradient (piano::brand, b.getCentreX(), b.getY(),
-                                                 piano::violet, b.getCentreX(), b.getBottom(), false));
-    else
-        g.setColour (piano::whiteAlpha (0.06f));
-    g.fillRoundedRectangle (b, radius);
-
-    if (shouldDrawDown)
+    Draw::key (g, key, shouldDrawDown, t, s);
+    if (shouldDrawHighlighted && ! shouldDrawDown)
     {
-        g.setColour (juce::Colours::black.withAlpha (0.12f));
-        g.fillRoundedRectangle (b, radius);
+        g.setColour (juce::Colours::white.withAlpha (0.05f));
+        g.fillRoundedRectangle (key, 3.0f * s);
     }
 
-    g.setColour (on ? juce::Colour::fromFloatRGBA (0.59f, 0.67f, 1.0f, 0.6f) : piano::whiteAlpha (0.12f));
-    g.drawRoundedRectangle (b.reduced (0.5f), radius, juce::jmax (1.0f, s));
+    // The lamp, then the legend (legend-key), centred together on the key.
+    const auto  font  = Fonts::legend (11.0f * s, false, 0.14f);
+    const auto  text  = getButtonText();
+    const float tw    = Fonts::width (font, text);
+    const float lampW = 8.0f * s;
+    const float gap   = 6.0f * s;
+    const float left  = key.getCentreX() - (lampW + gap + tw) * 0.5f;
 
-    {
-        const float t = juce::jmax (1.0f, s);
-        g.setColour (piano::whiteAlpha (on ? 0.30f : 0.06f));
-        g.fillRect (juce::Rectangle<float> (b.getX() + radius, b.getY() + t, b.getWidth() - 2.0f * radius, t));
-    }
-
-    const juce::Colour fg = on ? juce::Colours::white : piano::textStrong;
-    const juce::String label = on ? "PEDAL DOWN" : "SUSTAIN";
-    auto font = fonts.bold (14.0f * s).withExtraKerningFactor (0.16f);
-    const float tw = textWidth (font, label);
-
-    const float dot = 9.0f * s, gap = 9.0f * s;
-    const float x0 = b.getCentreX() - (dot + gap + tw) * 0.5f;
-    const float cy = b.getCentreY();
-
-    auto dotRect = juce::Rectangle<float> (x0, cy - dot * 0.5f, dot, dot);
-    g.setColour (fg);
-    g.fillRoundedRectangle (dotRect, 2.0f * s);
+    Draw::keyLamp (g, { left, key.getCentreY() - 1.5f * s, lampW, 3.0f * s }, isLit(), t, s);
 
     g.setFont (font);
-    g.setColour (fg);
-    g.drawText (label, juce::Rectangle<float> (x0 + dot + gap, b.getY(), tw + 4.0f, b.getHeight()),
+    g.setColour (isEnabled() ? t.keyLegend : t.keyLegend.withMultipliedAlpha (0.45f));
+    g.drawText (text, juce::Rectangle<float> (left + lampW + gap, key.getY(), tw + 2.0f * s, key.getHeight()),
                 juce::Justification::centredLeft, false);
 }
 
 // ===========================================================================
-// MONO checkbox
-// ===========================================================================
-void MonoCheckbox::paintButton (juce::Graphics& g, bool, bool)
-{
-    auto b = getLocalBounds().toFloat();
-    const float s = b.getHeight() / 15.0f;
-    const bool on = getToggleState();
-
-    const float boxD = 15.0f * s;
-    auto box = juce::Rectangle<float> (b.getX(), b.getCentreY() - boxD * 0.5f, boxD, boxD);
-    const float r = 4.0f * s;
-
-    if (on)
-    {
-        glowRoundedRect (g, box, r, piano::brand, 1.5f * s, 3);
-        g.setColour (piano::brand);
-        g.fillRoundedRectangle (box, r);
-        g.setColour (piano::brand);
-        g.drawRoundedRectangle (box.reduced (0.5f), r, 1.5f * s);
-
-        juce::Path tick;
-        tick.startNewSubPath (box.getX() + boxD * 0.22f, box.getCentreY());
-        tick.lineTo (box.getX() + boxD * 0.42f, box.getY() + boxD * 0.72f);
-        tick.lineTo (box.getX() + boxD * 0.80f, box.getY() + boxD * 0.28f);
-        g.setColour (piano::activeInk);
-        g.strokePath (tick, juce::PathStrokeType (2.0f * s, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    }
-    else
-    {
-        g.setColour (piano::whiteAlpha (0.25f));
-        g.drawRoundedRectangle (box.reduced (0.75f * s), r, 1.5f * s);
-    }
-
-    auto font = fonts.semi (10.0f * s).withExtraKerningFactor (0.12f);
-    drawTracked (g, "MONO", fonts.semi (10.0f * s), on ? piano::textMid : piano::textDim,
-                 juce::Rectangle<float> (box.getRight() + 8.0f * s, b.getY(),
-                                         b.getWidth() - box.getWidth() - 8.0f * s, b.getHeight()),
-                 juce::Justification::centredLeft, 0.12f);
-    juce::ignoreUnused (font);
-}
-
-// ===========================================================================
-// VIEW pill
-// ===========================================================================
-void ViewPill::paintButton (juce::Graphics& g, bool, bool)
-{
-    auto b = getLocalBounds().toFloat();
-    const float s = b.getHeight() / 22.0f;
-    const float radius = 7.0f * s;
-
-    g.setColour (piano::whiteAlpha (0.05f));
-    g.fillRoundedRectangle (b, radius);
-    g.setColour (piano::brand.withAlpha (0.3f));
-    g.drawRoundedRectangle (b.reduced (0.5f), radius, juce::jmax (1.0f, s));
-
-    auto font = fonts.mono (9.0f * s);
-    const juce::String state = audience ? "AUDIENCE" : "PLAYER";
-    const juce::String glyph = juce::String::fromUTF8 ("\xe2\x87\x95");   // U+21D5 up-down arrow
-
-    const float pad = 9.0f * s, gap = 5.0f * s;
-    float x = b.getX() + pad;
-    const float wView  = textWidth (font, "VIEW");
-    const float wState = textWidth (font, state);
-
-    g.setFont (font);
-    g.setColour (piano::textDim);
-    g.drawText ("VIEW", juce::Rectangle<float> (x, b.getY(), wView + 2.0f, b.getHeight()), juce::Justification::centredLeft, false);
-    x += wView + gap;
-    g.setColour (piano::textMid);
-    g.drawText (state, juce::Rectangle<float> (x, b.getY(), wState + 2.0f, b.getHeight()), juce::Justification::centredLeft, false);
-    x += wState + gap;
-    g.setFont (fonts.mono (11.0f * s));
-    g.setColour (piano::brand);
-    g.drawText (glyph, juce::Rectangle<float> (x, b.getY(), 12.0f * s, b.getHeight()), juce::Justification::centredLeft, false);
-}
-
-// ===========================================================================
-// Preset chip
-// ===========================================================================
-void PresetChip::paintButton (juce::Graphics& g, bool highlighted, bool)
-{
-    auto b = getLocalBounds().toFloat();
-    const float s = b.getHeight() / 24.0f;
-    const float radius = 8.0f * s;
-
-    if (active)
-    {
-        glowRoundedRect (g, b, radius, piano::brand, 2.0f * s, 3);
-        g.setGradientFill (juce::ColourGradient (piano::cyan, b.getX(), b.getCentreY(),
-                                                 piano::violet, b.getRight(), b.getCentreY(), false));
-        g.fillRoundedRectangle (b, radius);
-        g.setColour (piano::activeInk);
-    }
-    else
-    {
-        g.setColour (piano::whiteAlpha (highlighted ? 0.10f : 0.05f));
-        g.fillRoundedRectangle (b, radius);
-        g.setColour (piano::grey);
-    }
-
-    g.setFont (fonts.semi (10.0f * s));
-    g.drawText (text, b, juce::Justification::centred, false);
-}
-
-// ===========================================================================
-// Mic knob
-// ===========================================================================
-MicKnob::MicKnob (PianoFonts& f, juce::Colour accentColour, juce::String labelText)
-    : fonts (f), accent (accentColour), label (std::move (labelText))
-{
-    slider.setRange (0.0, 1.0, 0.0);
-    slider.setValue (0.4, juce::dontSendNotification);
-    slider.onValueChange = [this] { repaint(); };
-}
-
-void MicKnob::paint (juce::Graphics& g)
-{
-    auto b = getLocalBounds().toFloat();
-    const float s = b.getWidth() / 158.0f;            // design third-column width
-    const float arcD = juce::jmin (b.getWidth(), 104.0f * s);
-    const float cx = b.getCentreX();
-    const float cy = arcD * 0.5f;
-    const float radius = arcD * 0.35f;
-    const float stroke = arcD * 0.05f;
-
-    const float level = (float) slider.getValue();
-    const juce::Colour col = mono ? piano::grey : accent;
-
-    // 270 deg arc with the gap at bottom-centre: start 225 deg, sweep clockwise 270 deg.
-    const float start = juce::degreesToRadians (225.0f);
-    const float full  = juce::degreesToRadians (270.0f);
-
-    juce::Path track;
-    track.addCentredArc (cx, cy, radius, radius, 0.0f, start, start + full, true);
-    g.setColour (piano::whiteAlpha (0.12f));
-    g.strokePath (track, juce::PathStrokeType (stroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-
-    if (level > 0.001f)
-    {
-        juce::Path val;
-        val.addCentredArc (cx, cy, radius, radius, 0.0f, start, start + full * level, true);
-        const float glow = mono ? 2.5f : (3.0f + level * 9.0f);
-        // Glow: a wide soft stroke under the crisp one.
-        g.setColour (col.withAlpha (0.35f));
-        g.strokePath (val, juce::PathStrokeType (stroke + glow * 0.25f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour (col);
-        g.strokePath (val, juce::PathStrokeType (stroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    }
-
-    const float dotR = (4.0f + level * 5.0f) * (arcD / 104.0f);
-    g.setColour (col.withAlpha (0.4f));
-    g.fillEllipse (juce::Rectangle<float> (dotR * 2.4f, dotR * 2.4f).withCentre ({ cx, cy }));
-    g.setColour (col);
-    g.fillEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre ({ cx, cy }));
-
-    const float labelY = arcD + 12.0f * s;
-    drawTracked (g, label, fonts.semi (11.0f * s), mono ? piano::grey : piano::textMid,
-                 juce::Rectangle<float> (0.0f, labelY, b.getWidth(), 14.0f * s),
-                 juce::Justification::centred, 0.12f);
-
-    g.setFont (fonts.mono (11.0f * s));
-    g.setColour (col);
-    g.drawText (juce::String (juce::roundToInt (level * 100.0f)) + "%",
-                juce::Rectangle<float> (0.0f, labelY + 16.0f * s, b.getWidth(), 14.0f * s),
-                juce::Justification::centred, false);
-}
-
-void MicKnob::mouseDown (const juce::MouseEvent&)
-{
-    dragStartValue = slider.getValue();
-}
-
-void MicKnob::mouseDrag (const juce::MouseEvent& e)
-{
-    const double delta = -e.getDistanceFromDragStartY() * 0.005;   // up = increase
-    slider.setValue (juce::jlimit (0.0, 1.0, dragStartValue + delta), juce::sendNotificationSync);
-}
-
-// ===========================================================================
-// On-screen keyboard
+// Keybed
 // ===========================================================================
 int PianoKeyboard::whitePitch (int whiteIndex)
 {
-    static const int semis[7] = { 0, 2, 4, 5, 7, 9, 11 };
-    return 36 + 12 * (whiteIndex / 7) + semis[whiteIndex % 7];   // 36 == C2
+    static constexpr std::array<int, 7> semis {{ 0, 2, 4, 5, 7, 9, 11 }};
+    return kFirstNote + 12 * (whiteIndex / 7) + semis[(size_t) (whiteIndex % 7)];
+}
+
+bool PianoKeyboard::hasSharp (int whiteIndex)
+{
+    const int inOctave = whiteIndex % 7;
+    return inOctave != 2 && inOctave != 6;   // no black key after E or B
+}
+
+juce::Rectangle<float> PianoKeyboard::lampRow() const
+{
+    return getLocalBounds().toFloat().withHeight (8.0f * unit());
+}
+
+juce::Rectangle<float> PianoKeyboard::keybed() const
+{
+    const float s = unit();
+    return getLocalBounds().toFloat().withTrimmedTop (14.0f * s).withTrimmedBottom (juce::jmax (1.0f, s));
+}
+
+juce::Rectangle<float> PianoKeyboard::keysArea() const
+{
+    return keybed().reduced (2.0f * unit());
+}
+
+float PianoKeyboard::lampX (int note) const
+{
+    // A white key's lamp is over its middle, a black key's over the joint it sits on.
+    static constexpr std::array<int, 12>  whiteBelow {{ 0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6 }};
+    static constexpr std::array<bool, 12> isSharp    {{ false, true, false, true, false, false, true, false, true, false, true, false }};
+    const auto  area   = keysArea();
+    const float ww     = area.getWidth() / (float) kNumWhite;
+    const int   octave = note / 12;
+    const auto  inOct  = (size_t) (note % 12);
+    const float white  = (float) (octave * 7 + whiteBelow[inOct]);
+    return area.getX() + (isSharp[inOct] ? white + 1.0f : white + 0.5f) * ww;
 }
 
 int PianoKeyboard::noteAt (juce::Point<float> pos) const
 {
-    const float ww = (float) getWidth() / (float) kNumWhite;
-    const float bw = ww * 0.62f;
-    const float bh = (float) getHeight() * 0.61f;
+    const auto area = keysArea();
+    if (! area.contains (pos))
+        return -1;
 
-    if (pos.y < bh)
+    const float ww = area.getWidth() / (float) kNumWhite;
+    const float bw = ww * 0.6f;
+    const float bh = area.getHeight() * 0.62f;
+    const float x  = pos.x - area.getX();
+
+    if (pos.y - area.getY() < bh)
         for (int i = 0; i < kNumWhite - 1; ++i)
-            if (i % 7 == 0 || i % 7 == 1 || i % 7 == 3 || i % 7 == 4 || i % 7 == 5)
-            {
-                const float bx = (float) (i + 1) * ww - bw * 0.5f;
-                if (pos.x >= bx && pos.x < bx + bw)
-                    return whitePitch (i) + 1;
-            }
+            if (hasSharp (i) && std::abs (x - (float) (i + 1) * ww) < bw * 0.5f)
+                return whitePitch (i) + 1;
 
-    const int wi = juce::jlimit (0, kNumWhite - 1, (int) (pos.x / ww));
-    return whitePitch (wi);
+    return whitePitch (juce::jlimit (0, kNumWhite - 1, (int) (x / ww)));
 }
 
 void PianoKeyboard::playNote (int note)
 {
     currentNote = note;
-    processor.keyboardState.noteOn (1, note, 0.8f);
+    if (note >= 0)
+        processor.keyboardState.noteOn (1, note, 0.8f);
 }
 
 void PianoKeyboard::stopNote()
@@ -321,162 +215,182 @@ void PianoKeyboard::mouseDown (const juce::MouseEvent& e)
 {
     stopNote();
     playNote (noteAt (e.position));
-    repaint();
+    refresh();
 }
 
 void PianoKeyboard::mouseDrag (const juce::MouseEvent& e)
 {
-    const int n = noteAt (e.position);
-    if (n != currentNote)
+    if (const int note = noteAt (e.position); note != currentNote)
     {
-        if (currentNote >= 0) processor.keyboardState.noteOff (1, currentNote, 0.0f);
-        playNote (n);
-        repaint();
+        stopNote();
+        playNote (note);
+        refresh();
     }
 }
 
-void PianoKeyboard::mouseUp (const juce::MouseEvent&)   { stopNote(); repaint(); }
-void PianoKeyboard::mouseExit (const juce::MouseEvent&) { stopNote(); repaint(); }
+void PianoKeyboard::mouseUp (const juce::MouseEvent&)
+{
+    stopNote();
+    refresh();
+}
+
+void PianoKeyboard::mouseExit (const juce::MouseEvent&)
+{
+    stopNote();
+    refresh();
+}
+
+void PianoKeyboard::refresh()
+{
+    bool changed = false;
+    for (int i = 0; i < kNumNotes; ++i)
+    {
+        const int  note = kFirstNote + i;
+        const bool down = note == currentNote || processor.keyboardState.isNoteOnForChannels (0xffff, note);
+        const float sounding = processor.getNoteLevel (note);
+        // A piano note falls away fast, so its lamp gets more gain than a strip LED does.
+        const float lamp = juce::jmax (sounding > 0.02f ? juce::jmin (1.0f, 0.3f + 2.4f * sounding) : 0.0f,
+                                       note == currentNote ? 1.0f : 0.0f);
+        const auto  level = (juce::uint8) juce::roundToInt (lamp * 255.0f);
+
+        changed = changed || down != keyDown[(size_t) i] || level != lampLevel[(size_t) i];
+        keyDown[(size_t) i]   = down;
+        lampLevel[(size_t) i] = level;
+    }
+    if (changed)
+        repaint();
+}
 
 void PianoKeyboard::paint (juce::Graphics& g)
 {
-    auto b = getLocalBounds().toFloat();
-    const float ww = b.getWidth() / (float) kNumWhite;
-    const float h = b.getHeight();
-    const float s = h / 96.0f;
+    const auto& t = Zanders::theme();
+    const float s = unit();
 
-    // White keys.
+    // One lamp per key: lit by how loudly its note is sounding.
+    const auto lamps = lampRow();
+    for (int i = 0; i < kNumNotes; ++i)
+        Draw::led (g, { lampX (i), lamps.getCentreY() }, 6.0f * s, t.ledAmber,
+                   (float) lampLevel[(size_t) i] / 255.0f, t, s);
+
+    // The keybed: a window cut into the plate, the keys inside it.
+    const auto bed = keybed();
+    Draw::recess (g, bed, 2.0f * s, t.window, t, s);
+
+    const auto  area = keysArea();
+    const float ww   = area.getWidth() / (float) kNumWhite;
+    const float gap  = juce::jmax (1.0f, s);
+    const auto  ivory = t.keyLegend;
+
     for (int i = 0; i < kNumWhite; ++i)
     {
-        const int pitch = whitePitch (i);
-        const float lvl = processor.getNoteLevel (pitch);
-        const bool pressed = (currentNote == pitch);
-        auto rect = juce::Rectangle<float> (i * ww, 0.0f, ww - 1.0f, h);
+        const bool down = keyDown[(size_t) (whitePitch (i) - kFirstNote)];
+        const auto key  = juce::Rectangle<float> (area.getX() + (float) i * ww, area.getY(), ww - gap, area.getHeight());
 
-        juce::Colour fill = piano::whiteKey;
-        if (pressed)        fill = piano::whitePress;
-        else if (lvl > 0.0f) fill = piano::mix2 (piano::whiteKey, piano::whitePress, juce::jmin (1.0f, lvl * 1.6f));
-
-        auto drawn = pressed ? rect.translated (0.0f, 2.0f * s) : rect;
-        g.setColour (fill);
-        g.fillRoundedRectangle (drawn.getX(), drawn.getY(), drawn.getWidth(), drawn.getHeight(),
-                                4.0f * s);
-
-        // Bottom inset shadow.
-        g.setColour (juce::Colours::black.withAlpha (0.18f));
-        g.fillRect (drawn.getX(), drawn.getBottom() - 8.0f * s, drawn.getWidth(), 8.0f * s);
-
-        // Right border.
-        g.setColour (juce::Colours::black.withAlpha (0.35f));
-        g.fillRect (rect.getRight() - 1.0f, 0.0f, 1.0f, h);
-
-        const float glow = juce::jmax (pressed ? 0.8f : 0.0f, lvl);
-        if (glow > 0.04f)
-        {
-            g.setColour (piano::cyan.withAlpha (juce::jmin (0.5f, glow * 0.5f)));
-            g.fillRoundedRectangle (drawn.reduced (1.0f), 4.0f * s);
-        }
+        // The top of the key, then its front edge: shorter when the key is down.
+        const float lip = (down ? 3.0f : 7.0f) * s / key.getHeight();
+        juce::ColourGradient face = juce::ColourGradient::vertical (ivory.darker (down ? 0.22f : 0.0f), key.getY(),
+                                                                    ivory.darker (down ? 0.5f : 0.35f), key.getBottom());
+        face.addColour (1.0 - (double) lip - 0.002, ivory.darker (down ? 0.3f : 0.1f));
+        face.addColour (1.0 - (double) lip, ivory.darker (down ? 0.5f : 0.35f));
+        g.setGradientFill (face);
+        g.fillRoundedRectangle (key, 2.0f * s);
     }
 
-    // Black keys (sharps) on top.
-    const float bw = ww * 0.62f;
-    const float bh = h * 0.61f;
+    const float bw = ww * 0.6f;
+    const float bh = area.getHeight() * 0.62f;
     for (int i = 0; i < kNumWhite - 1; ++i)
-        if (i % 7 == 0 || i % 7 == 1 || i % 7 == 3 || i % 7 == 4 || i % 7 == 5)
+    {
+        if (! hasSharp (i))
+            continue;
+
+        const bool down = keyDown[(size_t) (whitePitch (i) + 1 - kFirstNote)];
+        const auto key  = juce::Rectangle<float> (area.getX() + (float) (i + 1) * ww - bw * 0.5f, area.getY(), bw, bh);
+
+        g.setColour (juce::Colours::black.withAlpha (down ? 0.2f : 0.35f));
+        g.fillRoundedRectangle (key.translated (0.0f, (down ? 1.0f : 2.5f) * s).expanded (0.5f * s, 0.0f), 2.0f * s);
+
+        g.setGradientFill (juce::ColourGradient::vertical (down ? t.keyBottom : t.keyTop, key.getY(),
+                                                           down ? t.keyTop : t.keyBottom, key.getBottom()));
+        g.fillRoundedRectangle (key, 2.0f * s);
+        if (! down)
         {
-            const int pitch = whitePitch (i) + 1;
-            const float lvl = processor.getNoteLevel (pitch);
-            const bool pressed = (currentNote == pitch);
-            const float bx = (float) (i + 1) * ww - bw * 0.5f;
-            auto rect = juce::Rectangle<float> (bx, 0.0f, bw, bh);
-
-            juce::Colour fill = piano::blackKey;
-            if (pressed)         fill = piano::blackPress;
-            else if (lvl > 0.0f) fill = piano::mix2 (piano::blackKey, piano::blackPress, juce::jmin (1.0f, lvl * 1.6f));
-
-            auto drawn = pressed ? rect.translated (0.0f, 2.0f * s) : rect;
-            g.setColour (fill);
-            g.fillRoundedRectangle (drawn.getX(), drawn.getY(), drawn.getWidth(), drawn.getHeight(), 3.0f * s);
-
-            const float glow = juce::jmax (pressed ? 0.8f : 0.0f, lvl);
-            if (glow > 0.04f)
-            {
-                g.setColour (piano::cyan.withAlpha (juce::jmin (0.6f, glow * 0.6f)));
-                g.fillRoundedRectangle (drawn, 3.0f * s);
-            }
+            g.setColour (juce::Colours::white.withAlpha (t.keyShine));
+            g.fillRect (key.reduced (2.0f * s, 0.0f).withY (key.getBottom() - 6.0f * s).withHeight (juce::jmax (1.0f, s)));
         }
+        g.setColour (t.keyEdge);
+        g.drawRoundedRectangle (key.reduced (0.5f * gap), 2.0f * s, gap);
+    }
+
+    // The window's edge shades the tops of the keys.
+    g.setGradientFill (juce::ColourGradient::vertical (juce::Colours::black.withAlpha (0.55f), area.getY(),
+                                                       juce::Colours::transparentBlack, area.getY() + 5.0f * s));
+    g.fillRect (area.withHeight (5.0f * s));
 }
 
 // ===========================================================================
 // Editor
 // ===========================================================================
-namespace
-{
-    const char* kShortNames[4] = { "Concert", "Felt", "Pop", "Cinematic" };
-    const char* kFullNames[4]  = { "Concert Grand", "Felt Intimate", "Pop Upright", "Cinematic" };
-    const char* kSliderLabels[5] = { "REVERB", "TONE", "DYNAMICS", "PEDAL NOISE", "KEY NOISE" };
-    const char* kSliderParams[5] = { "reverb", "tone", "dynamics", "pedalNoise", "keyNoise" };
-    const char* kMicLabels[3] = { "CLOSE", "MAIN", "ROOM" };
-    const char* kMicParams[3] = { "micClose", "micMain", "micRoom" };
-}
-
 ZandersPianoAudioProcessorEditor::ZandersPianoAudioProcessorEditor (ZandersPianoAudioProcessor& p)
     : juce::AudioProcessorEditor (&p), processorRef (p)
 {
-    presetParam = processorRef.apvts.getRawParameterValue ("preset");
-    perspParam  = processorRef.apvts.getRawParameterValue ("perspective");
-    monoParam   = processorRef.apvts.getRawParameterValue ("mono");
-    toneParam   = processorRef.apvts.getRawParameterValue ("tone");
+    // Another Zanders plug-in may have changed the theme since this one last looked.
+    Zanders::ThemeManager::get().reloadSavedMode();
+    Zanders::ThemeManager::get().addListener (this);
+    setLookAndFeel (&lnf);
 
-    for (int i = 0; i < 4; ++i)
-    {
-        auto* chip = new PresetChip (fonts, kShortNames[i]);
-        chip->onClick = [this, i] { presetClicked (i); };
-        addAndMakeVisible (chip);
-        presetChips.add (chip);
-    }
+    toneParam = processorRef.apvts.getRawParameterValue ("tone");
 
-    const juce::Colour micCols[3] = { piano::cyan, piano::violet, piano::pink };
-    for (int i = 0; i < 3; ++i)
+    addAndMakeVisible (themeSwitch);
+    addAndMakeVisible (presetWindow);
+
+    Zanders::LookAndFeel::setLamp (sourceKey, Zanders::LookAndFeel::Lamp::status);
+    sourceKey.onClick = [this] { showSourceMenu(); };
+    addAndMakeVisible (sourceKey);
+    refreshSourceKey();
+
+    for (size_t i = 0; i < micKnobs.size(); ++i)
     {
-        auto* knob = new MicKnob (fonts, micCols[i], kMicLabels[i]);
+        auto& knob = micKnobs[i];
+        knob.setSliderStyle (juce::Slider::RotaryVerticalDrag);
+        knob.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+        knob.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        knob.setMouseDragSensitivity (220);
+        knob.setTooltip (micTips[i]);
+        knob.onValueChange = [this]
+        {
+            repaintArea (layout.strip);
+            repaintArea (layout.stereoLabel.getUnion (layout.stereo));
+        };
         addAndMakeVisible (knob);
-        micKnobs.add (knob);
-        micAttachments[(size_t) i] = std::make_unique<APVTS::SliderAttachment> (
-            processorRef.apvts, kMicParams[i], knob->getSlider());
+        micAttachments[i] = std::make_unique<APVTS::SliderAttachment> (processorRef.apvts, micParams[i], knob);
     }
 
-    setupSlider (0, kSliderParams[0], piano::cyan, piano::violet);
-    setupSlider (1, kSliderParams[1], piano::cyan, piano::violet);
-    setupSlider (2, kSliderParams[2], piano::cyan, piano::violet);
-    setupSlider (3, kSliderParams[3], piano::pink, piano::amber);
-    setupSlider (4, kSliderParams[4], piano::pink, piano::amber);
-
-    addAndMakeVisible (sustainButton);
-    sustainAttachment = std::make_unique<APVTS::ButtonAttachment> (processorRef.apvts, "sustain", sustainButton);
-
-    addAndMakeVisible (monoButton);
-    monoAttachment = std::make_unique<APVTS::ButtonAttachment> (processorRef.apvts, "mono", monoButton);
-
-    addAndMakeVisible (viewButton);
-    viewButton.onClick = [this]
+    for (size_t i = 0; i < faders.size(); ++i)
     {
-        const bool toAudience = ! (perspParam->load() >= 0.5f);
-        if (auto* pp = processorRef.apvts.getParameter ("perspective"))
-            pp->setValueNotifyingHost (toAudience ? 1.0f : 0.0f);
-    };
+        auto& fader = faders[i];
+        fader.setSliderStyle (juce::Slider::LinearHorizontal);
+        fader.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        fader.setTooltip (faderTips[i]);
+        fader.onValueChange = [this, i] { repaintArea (layout.faderLabel[i]); };
+        addAndMakeVisible (fader);
+        faderAttachments[i] = std::make_unique<APVTS::SliderAttachment> (processorRef.apvts, faderParams[i], fader);
+    }
+
+    sustainKey.setTooltip ("Sustain pedal: notes ring on after their keys are released. Also follows a MIDI pedal (CC 64).");
+    monoKey.setTooltip ("Mono: sums the output to one channel.");
+    audienceKey.setTooltip ("Audience view: hear the piano from in front of it, left and right swapped. Off is the player's seat.");
+    for (auto* key : { &sustainKey, &monoKey, &audienceKey })
+        addAndMakeVisible (*key);
+    sustainAttachment  = std::make_unique<APVTS::ButtonAttachment> (processorRef.apvts, "sustain", sustainKey);
+    monoAttachment     = std::make_unique<APVTS::ButtonAttachment> (processorRef.apvts, "mono", monoKey);
+    // Perspective is a two-way choice: the key down is its second option, Audience.
+    audienceAttachment = std::make_unique<APVTS::ButtonAttachment> (processorRef.apvts, "perspective", audienceKey);
 
     addAndMakeVisible (keyboard);
 
-    grandButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
-    grandButton.setColour (juce::TextButton::buttonOnColourId, juce::Colours::transparentBlack);
-    grandButton.setTooltip ("Sound source: click to use the built-in synth or load a sample folder");
-    grandButton.onClick = [this] { showSampleMenu(); };
-    addAndMakeVisible (grandButton);
-
-    setResizable (true, true);
-    setResizeLimits ((int) (designWidth * 0.6f), (int) (designHeight * 0.6f),
-                     (int) (designWidth * 1.6f), (int) (designHeight * 1.6f));
+    setResizable (true, false);   // the host's window resizes it: a corner grip would sit on a screw
+    setResizeLimits ((int) designWidth, (int) designHeight,
+                     (int) (designWidth * 2.0f), (int) (designHeight * 2.0f));
     if (auto* c = getConstrainer())
         c->setFixedAspectRatio ((double) designWidth / (double) designHeight);
 
@@ -486,82 +400,151 @@ ZandersPianoAudioProcessorEditor::ZandersPianoAudioProcessorEditor (ZandersPiano
 
 ZandersPianoAudioProcessorEditor::~ZandersPianoAudioProcessorEditor()
 {
-    for (auto& s : sliders)
-        s.setLookAndFeel (nullptr);
+    stopTimer();
+    if (auto* manager = Zanders::ThemeManager::getInstanceWithoutCreating())
+        manager->removeListener (this);
+    setLookAndFeel (nullptr);
 }
 
-void ZandersPianoAudioProcessorEditor::setupSlider (int index, const char* paramID,
-                                                    juce::Colour from, juce::Colour to)
+void ZandersPianoAudioProcessorEditor::themeChanged()
 {
-    auto& sl = sliders[(size_t) index];
-    sl.setSliderStyle (juce::Slider::LinearHorizontal);
-    sl.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-    sl.setRange (0.0, 1.0, 0.001);
-    sl.setLookAndFeel (&lnf);
-    sl.getProperties().set (ZandersPianoLookAndFeel::gradStartId, (juce::int64) from.getARGB());
-    sl.getProperties().set (ZandersPianoLookAndFeel::gradEndId,   (juce::int64) to.getARGB());
-    addAndMakeVisible (sl);
-    sliderAttachments[(size_t) index] = std::make_unique<APVTS::SliderAttachment> (
-        processorRef.apvts, paramID, sl);
+    sendLookAndFeelChange();
+    repaint();
 }
 
+void ZandersPianoAudioProcessorEditor::repaintArea (juce::Rectangle<float> area)
+{
+    repaint (area.expanded (4.0f * layout.s).getSmallestIntegerContainer());
+}
+
+void ZandersPianoAudioProcessorEditor::timerCallback()
+{
+    presetWindow.refresh();   // a preset may have come in from the host or another editor
+    sustainKey.setHeld (processorRef.isSustainActive());
+    // By its revision as well as the loading flag: a library another instance
+    // already holds loads in less time than one timer tick.
+    if (processorRef.isLoadingSamples() != shownLoading
+          || processorRef.getSampleSourceRevision() != shownSourceRevision)
+        refreshSourceKey();
+    keyboard.refresh();
+
+    const auto& L = layout;
+
+    std::array<float, PianoEngine::kNumBins> bins {};
+    processorRef.copySpectrum (bins.data(), PianoEngine::kNumBins);
+    if (bins != spectrumBins)
+    {
+        spectrumBins = bins;
+        repaintArea (L.voicing);
+    }
+
+    const float tone = toneParam->load();
+    if (const int voice = tone < 0.34f ? 0 : (tone > 0.66f ? 2 : 1); voice != shownVoice)
+    {
+        shownVoice = voice;
+        repaintArea (L.voicingLabel);
+    }
+
+    const float db = std::round (juce::jmax (-60.0f, processorRef.getOutputLevelDb()) * 10.0f) / 10.0f;
+    if (! juce::approximatelyEqual (db, shownOutputDb))
+    {
+        shownOutputDb = db;
+        repaintArea (L.outputLabel.getUnion (L.output));
+    }
+
+    if (const bool mono = monoKey.getToggleState(), audience = audienceKey.getToggleState();
+        mono != shownMono || audience != shownAudience)
+    {
+        shownMono     = mono;
+        shownAudience = audience;
+        repaintArea (L.stereoLabel.getUnion (L.stereoAxis));
+    }
+}
+
+// --- Layout ----------------------------------------------------------------
 ZandersPianoAudioProcessorEditor::Layout
 ZandersPianoAudioProcessorEditor::computeLayout (float widthPx) const
 {
     Layout L;
     const float s = widthPx / designWidth;
     L.s = s;
-    auto R = [s] (float x, float y, float w, float h)
+    auto S = [s] (float v) { return v * s; };
+
+    const float x0 = S (26.0f);              // space-26 padding on every side
+    const float cw = widthPx - 2.0f * x0;    // 748 at 1x
+    float y = S (26.0f);
+    L.content = { x0, y, cw, S (designHeight) - 2.0f * S (26.0f) };
+
+    // Header (20): wordmark, the preset window filling the gap (18 tall), the
+    // theme switch, then the sound-source key, space-8 apart.
+    L.header      = { x0, y, cw, S (20.0f) };
+    L.sourceKey   = { x0 + cw - S (78.0f), y, S (78.0f), S (20.0f) };
+    L.themeSwitch = { L.sourceKey.getX() - S (8.0f) - S (41.0f), y + S (2.0f), S (41.0f), S (16.0f) };
     {
-        return juce::Rectangle<float> (x * s, y * s, w * s, h * s);
-    };
+        const float wordmarkW = Fonts::width (Fonts::legend (S (17.0f), true, 0.04f), "ZANDERS Piano");
+        const float left      = x0 + wordmarkW + S (10.0f);
+        L.presetWindow = { left, y + S (1.0f), L.themeSwitch.getX() - S (8.0f) - left, S (18.0f) };
+    }
+    y += S (20.0f) + S (14.0f);
 
-    const float padX = 24.0f, contentW = 852.0f;
-    const float lx = padX;
-    const float gap = 26.0f;
-    const float leftW  = contentW * (1.25f / 2.25f);
-    const float rightW = contentW * (1.0f  / 2.25f);
-    const float rx = padX + leftW + gap;
-    const float thirdW = leftW / 3.0f;
+    // Two columns, space-22 apart: the mics on the left, the meters on the right.
+    const float leftW  = S (366.0f);
+    const float rightX = x0 + leftW + S (22.0f);
+    const float rightW = cw - leftW - S (22.0f);
+    const float top    = y;
 
-    L.panel = juce::Rectangle<float> (0, 0, widthPx, designHeight * s);
-    L.header = R (padX, 26, contentW, 24);
+    // Left: MIC BLEND, three knobs (112), space-16, the LED strip that names
+    // them (40), space-8, three push keys (18, plus room for their shadow).
+    L.micLabel = { x0, y, leftW, S (14.0f) };
+    y += S (14.0f) + S (6.0f);
+    const float cellW = leftW / (float) kNumMics;
+    for (size_t i = 0; i < L.micKnob.size(); ++i)
+        L.micKnob[i] = juce::Rectangle<float> (S (112.0f), S (112.0f))
+                           .withCentre ({ x0 + cellW * ((float) i + 0.5f), y + S (56.0f) });
+    y += S (112.0f) + S (16.0f);
+    L.strip = { x0, y, leftW, S (40.0f) };
+    y += S (40.0f) + S (8.0f);
+    const float keyW = (leftW - 2.0f * S (8.0f)) / 3.0f;
+    for (size_t i = 0; i < L.key.size(); ++i)
+        L.key[i] = { x0 + (float) i * (keyW + S (8.0f)), y, keyW, S (20.0f) };
+    y += S (18.0f);
 
-    const float mainTop = 70.0f;
-
-    // Left column.
-    L.micHeader = R (lx, mainTop, leftW, 16);
-    for (int i = 0; i < 3; ++i)
-        L.micKnob[i] = R (lx + (float) i * thirdW, 104, thirdW, 143);
-    L.monoBox     = R (lx, 261, 110, 15);
-    L.stereoLabel = R (lx, 286, leftW, 12);
-    L.stereoTrack = R (lx, 306, leftW, 10);
-    L.stereoLR    = R (lx, 321, leftW, 8);
-    L.outputLabel = R (lx, 345, leftW, 12);
-    L.outputTrack = R (lx, 365, leftW, 6);
-
-    // Right column.
-    L.sustain      = R (rx, mainTop, rightW, 48);
-    L.voicingLabel = R (rx, 136, rightW, 12);
-    L.voicingBars  = R (rx, 157, rightW, 60);
-    L.gridDivider  = R (rx, 235, rightW, 1);
-
-    const float colGap = 22.0f;
-    const float colW = (rightW - colGap) * 0.5f;
-    const float gridTop = 253.0f, rowStride = 12.0f + 8.0f + 18.0f + 14.0f;
-    for (int k = 0; k < 5; ++k)
+    // Right: the spectrum, the stereo image and the output level, each a
+    // label row over its LED meter.
     {
-        const int row = k / 2, col = k % 2;
-        const float cellX = rx + (float) col * (colW + colGap);
-        const float cellY = gridTop + (float) row * rowStride;
-        L.sliderLabel[k] = R (cellX, cellY, colW, 12);
-        L.sliderTrack[k] = R (cellX, cellY + 20.0f, colW, 18);
+        float ry = top;
+        L.voicingLabel = { rightX, ry, rightW, S (14.0f) };
+        ry += S (14.0f) + S (6.0f);
+        L.voicing     = { rightX, ry, rightW, S (76.0f) };
+        L.voicingAxis = { rightX, L.voicing.getBottom() + S (4.0f), rightW, S (12.0f) };
+        ry = L.voicingAxis.getBottom() + S (12.0f);
+
+        L.stereoLabel = { rightX, ry, rightW, S (14.0f) };
+        ry += S (14.0f) + S (6.0f);
+        L.stereo     = { rightX, ry, rightW, S (12.0f) };
+        L.stereoAxis = { rightX, L.stereo.getBottom() + S (3.0f), rightW, S (10.0f) };
+        ry = L.stereoAxis.getBottom() + S (11.0f);
+
+        L.outputLabel = { rightX, ry, rightW, S (14.0f) };
+        ry += S (14.0f) + S (6.0f);
+        L.output = { rightX, ry, rightW, S (12.0f) };
     }
 
-    // Keyboard.
-    L.kbDivider = R (padX, 395, contentW, 1);
-    L.kbCaption = R (padX, 417, contentW, 12);
-    L.keyboard  = R (padX, 439, contentW, 96);
+    // space-20, an engraved divider, then five faders side by side, space-22 apart.
+    y += S (20.0f);
+    L.dividerY = y;
+    y += S (2.0f) + S (16.0f);
+    const float colW = (cw - (float) (kNumFaders - 1) * S (22.0f)) / (float) kNumFaders;
+    for (size_t i = 0; i < L.faderLabel.size(); ++i)
+    {
+        const float x = x0 + (float) i * (colW + S (22.0f));
+        L.faderLabel[i] = { x, y, colW, S (14.0f) };
+        L.faderTrack[i] = { x, y + S (20.0f), colW, S (20.0f) };
+    }
+    y += S (40.0f) + S (20.0f);
+
+    // The key lamps and the keybed (92).
+    L.keyboard = { x0, y, cw, S (92.0f) };
 
     return L;
 }
@@ -569,350 +552,269 @@ ZandersPianoAudioProcessorEditor::computeLayout (float widthPx) const
 void ZandersPianoAudioProcessorEditor::resized()
 {
     layout = computeLayout ((float) getWidth());
+    lnf.setUiScale (layout.s);
 
-    sustainButton.setBounds (layout.sustain.toNearestInt());
-    monoButton.setBounds (layout.monoBox.toNearestInt());
-    keyboard.setBounds (layout.keyboard.toNearestInt());
+    themeSwitch.setBounds  (layout.themeSwitch.toNearestInt());
+    presetWindow.setBounds (layout.presetWindow.toNearestInt());
+    sourceKey.setBounds    (layout.sourceKey.toNearestInt());
 
-    for (int i = 0; i < 3; ++i)
-        micKnobs[i]->setBounds (layout.micKnob[i].toNearestInt());
-    for (int k = 0; k < 5; ++k)
-        sliders[(size_t) k].setBounds (layout.sliderTrack[k].toNearestInt());
+    for (size_t i = 0; i < micKnobs.size(); ++i)
+        micKnobs[i].setBounds (layout.micKnob[i].toNearestInt());
+    for (size_t i = 0; i < faders.size(); ++i)
+        faders[i].setBounds (layout.faderTrack[i].toNearestInt());
 
-    positionTextComponents (layout);
-    rebuildBackground();
+    sustainKey.setBounds  (layout.key[0].toNearestInt());
+    monoKey.setBounds     (layout.key[1].toNearestInt());
+    audienceKey.setBounds (layout.key[2].toNearestInt());
+    keyboard.setBounds    (layout.keyboard.toNearestInt());
 }
 
-void ZandersPianoAudioProcessorEditor::positionTextComponents (const Layout& L)
+// --- Paint -----------------------------------------------------------------
+void ZandersPianoAudioProcessorEditor::drawHeader (juce::Graphics& g, const Zanders::Theme& t) const
 {
+    // Wordmark: ZANDERS in ink-strong, then the plug-in's name in brand-red.
+    const auto& L = layout;
+    const auto font = Fonts::legend (17.0f * L.s, true, 0.04f);
+    g.setFont (font);
+    const juce::String house = "ZANDERS ";
+    Draw::engravedText (g, house, L.header, juce::Justification::centredLeft, t.inkStrong, t, L.s);
+    Draw::engravedText (g, "Piano", L.header.withTrimmedLeft (Fonts::width (font, house)),
+                        juce::Justification::centredLeft, t.brandRed, t, L.s);
+}
+
+void ZandersPianoAudioProcessorEditor::drawMicStrip (juce::Graphics& g, const Zanders::Theme& t) const
+{
+    // One cell under each knob: its signal LED (one colour per mic, kept
+    // everywhere), its name and its level.
+    const auto& L = layout;
+    const float s = L.s;
+    const auto& r = L.strip;
+
+    Draw::engravedLineH (g, r.getX(), r.getRight(), r.getY(), t, s);
+    Draw::engravedLineH (g, r.getX(), r.getRight(), r.getBottom() - 2.0f * Draw::hairline (s), t, s);
+
+    const std::array<juce::Colour, kNumMics> colours {{ t.ledGreen, t.ledBlue, t.ledRed }};
+    const float cellW = r.getWidth() / (float) kNumMics;
+
+    for (size_t i = 0; i < micKnobs.size(); ++i)
+    {
+        const auto level = (float) micKnobs[i].getValue();
+        const auto cell  = juce::Rectangle<float> (r.getX() + cellW * (float) i, r.getY(), cellW, r.getHeight());
+        if (i > 0)
+            Draw::engravedLineV (g, cell.getX(), r.getY() + 2.0f * s, r.getBottom() - 2.0f * s, t, s);
+
+        // The LED, its name and its value, centred together under the knob.
+        const auto  nameFont = Fonts::legend (12.0f * s, true, 0.08f);
+        const float textW    = juce::jmax (Fonts::width (nameFont, micNames[i]), 26.0f * s);
+        const float groupW   = 10.0f * s + 8.0f * s + textW;
+        const float ledX     = cell.getCentreX() - groupW * 0.5f + 5.0f * s;
+        Draw::led (g, { ledX, cell.getCentreY() }, 10.0f * s, colours[i], ledLevel (level > 0.005f, level), t, s);
+
+        const float textX = ledX + 5.0f * s + 8.0f * s;
+        const auto  text  = juce::Rectangle<float> (textX, cell.getCentreY() - 12.5f * s, textW + 4.0f * s, 25.0f * s);
+        g.setFont (nameFont);
+        Draw::engravedText (g, micNames[i], text.withHeight (12.0f * s), juce::Justification::centredLeft, t.ink, t, s);
+        g.setFont (Fonts::readout (9.0f * s));
+        Draw::engravedText (g, percent (level), text.withTrimmedTop (13.0f * s), juce::Justification::centredLeft, t.inkMuted, t, s);
+    }
+}
+
+void ZandersPianoAudioProcessorEditor::drawVoicing (juce::Graphics& g, const Zanders::Theme& t) const
+{
+    // The output's spectrum, 30 Hz to 12 kHz: a column of LED segments per
+    // band, lit from the bottom up to its level.
+    const auto& L = layout;
     const float s = L.s;
 
-    // GRAND pill: just right of the wordmark.
-    auto wf = fonts.semi (17.0f * s);
-    const float wordEnd = L.panel.getX() + 24.0f * s + textWidth (wf, "Zanders") + textWidth (wf, "Piano");
-    const float gw = textWidth (fonts.semi (10.0f * s), "GRAND") + 22.0f * s;
-    const float gh = 20.0f * s;
-    grandPillBounds = { wordEnd + 12.0f * s, L.header.getCentreY() - gh * 0.5f, gw, gh };
-    grandButton.setBounds (grandPillBounds.toNearestInt());
+    static constexpr std::array<const char*, 3> voices {{ "WARM", "NEUTRAL", "BRIGHT" }};
+    drawLabelRow (g, L.voicingLabel, "VOICING", voices[(size_t) juce::jlimit (0, 2, shownVoice)], t, s);
 
-    // Preset chips, laid out right-to-left.
-    const float chipH = 24.0f * s;
-    float right = L.panel.getRight() - 24.0f * s;
-    for (int i = 3; i >= 0; --i)
+    Draw::recess (g, L.voicing, 4.0f * s, t.meterWindow, t, s, { true, false });
+
+    const auto inner = L.voicing.withTrimmedLeft (8.0f * s).withTrimmedRight (8.0f * s)
+                                .withTrimmedTop (7.0f * s).withTrimmedBottom (6.0f * s);
+    constexpr int N = PianoEngine::kNumBins;
+    const float gap   = 2.0f * s;
+    const float colW  = (inner.getWidth() - gap * (float) (N - 1)) / (float) N;
+    const float seg   = 3.0f * s;
+    const float step  = 5.0f * s;
+    const int   count = juce::jmax (1, (int) ((inner.getHeight() + gap) / step));
+
+    for (int i = 0; i < N; ++i)
     {
-        const float w = textWidth (fonts.semi (10.0f * s), presetChips[i]->getText()) + 26.0f * s;
-        presetChips[i]->setBounds (juce::Rectangle<float> (right - w, L.header.getY(), w, chipH).toNearestInt());
-        right -= w + 6.0f * s;
+        const float x   = inner.getX() + (float) i * (colW + gap);
+        const int   lit = juce::roundToInt (juce::jlimit (0.0f, 1.0f, spectrumBins[(size_t) i]) * (float) count);
+
+        for (int k = 0; k < count; ++k)
+        {
+            const bool on = k < lit;
+            const auto c  = meterColour (((float) k + 0.5f) / (float) count, on, t);
+            const auto r  = juce::Rectangle<float> (x, inner.getBottom() - (float) k * step - seg, colW, seg);
+            if (on)
+            {
+                g.setColour (c.withAlpha (0.22f));
+                g.fillRect (r.expanded (1.0f * s));
+            }
+            g.setColour (c);
+            g.fillRect (r);
+        }
     }
 
-    // VIEW pill, right-aligned in the mic header.
-    auto vf = fonts.mono (9.0f * s);
-    const float vw = textWidth (vf, "VIEW") + textWidth (vf, "AUDIENCE") + 14.0f * s + 24.0f * s;
-    const float vh = 22.0f * s;
-    viewButton.setBounds (juce::Rectangle<float> (L.micHeader.getRight() - vw,
-                                                  L.micHeader.getCentreY() - vh * 0.5f, vw, vh).toNearestInt());
+    // The frequency axis: the ends flush with the meter, the rest where they fall.
+    struct Tick { double hz; const char* text; };
+    static constexpr std::array<Tick, 6> ticks {{ { PianoEngine::kSpectrumLoHz, "30" }, { 100.0, "100" }, { 300.0, "300" },
+                                                 { 1000.0, "1k" }, { 3000.0, "3k" }, { PianoEngine::kSpectrumHiHz, "12k" } }};
+    g.setFont (Fonts::readout (9.0f * s));
+    for (size_t i = 0; i < ticks.size(); ++i)
+    {
+        const float cx = inner.getX() + inner.getWidth() * spectrumPosition (ticks[i].hz);
+        auto area = juce::Rectangle<float> (cx - 15.0f * s, L.voicingAxis.getY(), 30.0f * s, L.voicingAxis.getHeight());
+        auto just = juce::Justification (juce::Justification::centred);
+        if (i == 0)
+        {
+            area = area.withX (L.voicingAxis.getX());
+            just = juce::Justification::centredLeft;
+        }
+        else if (i == ticks.size() - 1)
+        {
+            area = area.withRightX (L.voicingAxis.getRight());
+            just = juce::Justification::centredRight;
+        }
+        Draw::engravedText (g, ticks[i].text, area, just, t.inkMuted, t, s);
+    }
 }
 
-void ZandersPianoAudioProcessorEditor::rebuildBackground()
+void ZandersPianoAudioProcessorEditor::drawStereoImage (juce::Graphics& g, const Zanders::Theme& t) const
 {
-    const int w = juce::jmax (1, getWidth());
-    const int h = juce::jmax (1, getHeight());
-    background = juce::Image (juce::Image::ARGB, w, h, true);
-    juce::Graphics g (background);
+    // How wide the mic blend is: segments lit outward from the centre. In
+    // mono only the centre segment is lit.
+    const auto& L = layout;
+    const float s = L.s;
+    const float width = PianoEngine::stereoWidth ((float) micKnobs[0].getValue(), (float) micKnobs[1].getValue(),
+                                                  (float) micKnobs[2].getValue());
 
-    const float s = layout.s;
-    auto card = juce::Rectangle<float> (0, 0, (float) w, (float) h);
-    const float radius = 16.0f * s;
+    drawLabelRow (g, L.stereoLabel, "STEREO IMAGE", shownMono ? juce::String ("MONO") : percent (width), t, s);
 
-    juce::ColourGradient grad (piano::panelTop, (float) w * 0.5f, -0.2f * (float) h,
-                               piano::panelBot, (float) w * 0.5f, (float) h * 0.7f, true);
-    g.setGradientFill (grad);
-    g.fillRoundedRectangle (card, radius);
+    const float half = shownMono ? 0.005f : (8.0f + width * 38.0f) / 100.0f;
+    drawLedRow (g, L.stereo, t, s,
+                [half] (float u) { return std::abs (u - 0.5f) <= half; },
+                [&t] (float, bool on) { return on ? t.meterLow : t.meterLowOff; });
 
-    g.setColour (piano::whiteAlpha (0.06f));
-    g.drawRoundedRectangle (card.reduced (0.5f), radius, juce::jmax (1.0f, s));
+    // Left and right, swapped when the piano is heard from the audience.
+    g.setFont (Fonts::readout (9.0f * s));
+    Draw::engravedText (g, shownAudience ? "R" : "L", L.stereoAxis, juce::Justification::centredLeft, t.inkMuted, t, s);
+    Draw::engravedText (g, shownAudience ? "L" : "R", L.stereoAxis, juce::Justification::centredRight, t.inkMuted, t, s);
+}
+
+void ZandersPianoAudioProcessorEditor::drawOutput (juce::Graphics& g, const Zanders::Theme& t) const
+{
+    // The output level, -42 dB to 0 dB: green, then amber, then red.
+    const auto& L = layout;
+    const float level = juce::jlimit (0.0f, 1.0f, (shownOutputDb + 42.0f) / 42.0f);
+
+    drawLabelRow (g, L.outputLabel, "OUTPUT", juce::String (shownOutputDb, 1) + " dB", t, L.s);
+    drawLedRow (g, L.output, t, L.s,
+                [level] (float u) { return u <= level; },
+                [&t] (float u, bool on) { return meterColour (u, on, t); });
+}
+
+void ZandersPianoAudioProcessorEditor::drawFaderLabels (juce::Graphics& g, const Zanders::Theme& t) const
+{
+    for (size_t i = 0; i < faders.size(); ++i)
+        drawLabelRow (g, layout.faderLabel[i], faderNames[i], percent (faders[i].getValue()), t, layout.s);
 }
 
 void ZandersPianoAudioProcessorEditor::paint (juce::Graphics& g)
 {
-    g.drawImageAt (background, 0, 0);
+    const auto& t = Zanders::theme();
+    const auto& L = layout;
 
-    const float s = layout.s;
+    // The plate's rounded corners show its edge colour, not the host behind.
+    g.fillAll (t.plateEdge);
+    plate.draw (g, getLocalBounds(), t, L.s);
 
-    // Dividers.
-    g.setColour (piano::whiteAlpha (0.06f));
-    g.fillRect (layout.gridDivider);
-    g.fillRect (layout.kbDivider);
-
-    drawHeader (g, layout);
-
-    // MIC BLEND header text + STEREO read-out.
-    drawTracked (g, "MIC BLEND", fonts.semi (11.0f * s), piano::textMid,
-                 layout.micHeader, juce::Justification::centredLeft, 0.16f);
-    {
-        const float mbW = textWidth (fonts.semi (11.0f * s).withExtraKerningFactor (0.16f), "MIC BLEND");
-        const float close = (float) micKnobs[0]->getSlider().getValue();
-        const float main  = (float) micKnobs[1]->getSlider().getValue();
-        const float room  = (float) micKnobs[2]->getSlider().getValue();
-        const juce::String val = shownMono ? juce::String ("MONO")
-                                           : juce::String (juce::roundToInt (PianoEngine::stereoWidth (close, main, room) * 100.0f)) + "%";
-        auto area = layout.micHeader.withTrimmedLeft (mbW + 12.0f * s);
-        g.setFont (fonts.mono (9.0f * s));
-        g.setColour (piano::textDim);
-        g.drawText ("STEREO ", area, juce::Justification::centredLeft, false);
-        const float sw = textWidth (fonts.mono (9.0f * s), "STEREO ");
-        g.setColour (piano::textMid);
-        g.drawText (val, area.withTrimmedLeft (sw), juce::Justification::centredLeft, false);
-    }
-
-    drawStereoMeter (g, layout);
-    drawOutputMeter (g, layout);
-    drawVoicing (g, layout);
-    drawSliderLabels (g, layout);
-
-    drawTracked (g, juce::String ("C2 ") + juce::String::fromUTF8 ("\xe2\x80\x94") + " C5",   // U+2014 em dash
-                 fonts.mono (9.0f * s), piano::textDim, layout.kbCaption,
-                 juce::Justification::centredLeft, 0.18f);
+    drawHeader (g, t);
+    drawLabelRow (g, L.micLabel, "MIC BLEND", {}, t, L.s);
+    drawMicStrip (g, t);
+    drawVoicing (g, t);
+    drawStereoImage (g, t);
+    drawOutput (g, t);
+    Draw::engravedLineH (g, L.content.getX(), L.content.getRight(), L.dividerY, t, L.s);
+    drawFaderLabels (g, t);
 }
 
-void ZandersPianoAudioProcessorEditor::drawHeader (juce::Graphics& g, const Layout& L)
+// --- Sound source ------------------------------------------------------------
+void ZandersPianoAudioProcessorEditor::refreshSourceKey()
 {
-    const float s = L.s;
+    // The revision first: a change that lands while this runs is then seen as
+    // new on the next tick, instead of being missed.
+    shownSourceRevision = processorRef.getSampleSourceRevision();
+    shownLoading        = processorRef.isLoadingSamples();
 
-    // Wordmark.
-    auto wf = fonts.semi (17.0f * s);
-    g.setFont (wf);
-    const float x = L.panel.getX() + 24.0f * s;
-    const float aw = textWidth (wf, "Zanders");
-    g.setColour (piano::textStrong);
-    g.drawText ("Zanders", juce::Rectangle<float> (x, L.header.getY(), aw + 2.0f, L.header.getHeight()),
-                juce::Justification::centredLeft, false);
-    g.setColour (piano::brand);
-    g.drawText ("Piano", juce::Rectangle<float> (x + aw, L.header.getY(), textWidth (wf, "Piano") + 2.0f, L.header.getHeight()),
-                juce::Justification::centredLeft, false);
+    const auto name = processorRef.getSampleSourceName();
+    const bool sourceIsSynth = name == "Synthesized";
+    sourceKey.setTooltip (sourceIsSynth
+                              ? juce::String ("Sound source: the built-in synthesized piano. Click to load a folder of piano samples.")
+                              : "Sound source: " + name + " (" + processorRef.getSampleSourceDetail() + "). Click to change it.");
 
-    // GRAND pill.
-    g.setColour (piano::brand.withAlpha (0.12f));
-    g.fillRoundedRectangle (grandPillBounds, juce::jmin (20.0f * s, grandPillBounds.getHeight() * 0.5f));
-    drawTracked (g, "GRAND", fonts.semi (10.0f * s), piano::brand, grandPillBounds, juce::Justification::centred, 0.14f);
-
-    // PRESET label + active preset name, to the left of the chips.
-    const float leftChipX = (float) presetChips[0]->getX();
-    const int idx = juce::jlimit (0, 3, shownPreset < 0 ? 0 : shownPreset);
-    const float nameW = 92.0f * s;
-    auto nameArea = juce::Rectangle<float> (leftChipX - 6.0f * s - nameW, L.header.getY(), nameW, L.header.getHeight());
-    drawTracked (g, kFullNames[idx], fonts.semi (11.0f * s), piano::textMid, nameArea, juce::Justification::centredRight, 0.0f);
-
-    auto labelArea = juce::Rectangle<float> (nameArea.getX() - 10.0f * s - 60.0f * s, L.header.getY(), 60.0f * s, L.header.getHeight());
-    drawTracked (g, "PRESET", fonts.mono (9.0f * s), piano::textDim, labelArea, juce::Justification::centredRight, 0.18f);
+    juce::String legend = sourceIsSynth ? "SYNTH" : "SAMPLED";
+    if (shownLoading)
+        legend = "LOADING";
+    if (legend != sourceKey.getButtonText())
+        sourceKey.setButtonText (legend);
 }
 
-void ZandersPianoAudioProcessorEditor::drawStereoMeter (juce::Graphics& g, const Layout& L)
-{
-    const float s = L.s;
-    const float close = (float) micKnobs[0]->getSlider().getValue();
-    const float main  = (float) micKnobs[1]->getSlider().getValue();
-    const float room  = (float) micKnobs[2]->getSlider().getValue();
-    const float stereoW = PianoEngine::stereoWidth (close, main, room);
-
-    drawTracked (g, "STEREO IMAGE", fonts.sans (10.0f * s), piano::textDim, L.stereoLabel, juce::Justification::centredLeft, 0.10f);
-    {
-        const juce::String val = shownMono ? juce::String ("MONO")
-                                           : juce::String (juce::roundToInt (stereoW * 100.0f)) + "%";
-        g.setFont (fonts.mono (10.0f * s));
-        g.setColour (piano::textMid);
-        g.drawText (val, L.stereoLabel, juce::Justification::centredRight, false);
-    }
-
-    auto track = L.stereoTrack;
-    g.setColour (piano::whiteAlpha (shownMono ? 0.04f : 0.07f));
-    g.fillRoundedRectangle (track, track.getHeight() * 0.5f);
-
-    if (shownMono)
-    {
-        auto band = juce::Rectangle<float> (track.getWidth() * 0.016f, track.getHeight()).withCentre (track.getCentre());
-        g.setColour (piano::textDim.withAlpha (0.55f));
-        g.fillRoundedRectangle (band, band.getHeight() * 0.5f);
-    }
-    else
-    {
-        const float halfPct = (8.0f + stereoW * 38.0f) / 100.0f;
-        const float bandW = track.getWidth() * halfPct * 2.0f;
-        auto band = juce::Rectangle<float> (bandW, track.getHeight()).withCentre (track.getCentre());
-        g.setColour (piano::brand.withAlpha (0.45f));
-        g.fillRoundedRectangle (band.expanded (2.0f * s), band.getHeight() * 0.5f + 2.0f * s);
-        g.setGradientFill (juce::ColourGradient (piano::cyan, band.getX(), band.getCentreY(),
-                                                 piano::pink, band.getRight(), band.getCentreY(), false));
-        g.fillRoundedRectangle (band, band.getHeight() * 0.5f);
-    }
-
-    // Centre tick.
-    g.setColour (piano::whiteAlpha (0.25f));
-    g.fillRect (track.getCentreX() - 0.5f, track.getY(), 1.0f, track.getHeight());
-
-    // L / R labels (swapped in Audience view).
-    const bool aud = viewButton.isAudience();
-    g.setFont (fonts.mono (8.0f * s));
-    g.setColour (piano::textFaint);
-    g.drawText (aud ? "R" : "L", L.stereoLR, juce::Justification::centredLeft, false);
-    g.drawText (aud ? "L" : "R", L.stereoLR, juce::Justification::centredRight, false);
-}
-
-void ZandersPianoAudioProcessorEditor::drawOutputMeter (juce::Graphics& g, const Layout& L)
-{
-    const float s = L.s;
-    const float db = processorRef.getOutputLevelDb();
-    const float level = juce::jlimit (0.0f, 1.0f, (db + 42.0f) / 42.0f);
-
-    drawTracked (g, "OUTPUT", fonts.sans (10.0f * s), piano::textDim, L.outputLabel, juce::Justification::centredLeft, 0.10f);
-    g.setFont (fonts.mono (10.0f * s));
-    g.setColour (piano::textMid);
-    g.drawText (juce::String (db, 1) + " dB", L.outputLabel, juce::Justification::centredRight, false);
-
-    auto track = L.outputTrack;
-    g.setColour (piano::whiteAlpha (0.10f));
-    g.fillRoundedRectangle (track, track.getHeight() * 0.5f);
-
-    if (level > 0.001f)
-    {
-        auto fill = track.withWidth (track.getWidth() * level);
-        g.setGradientFill (hSpectrum (track));
-        g.fillRoundedRectangle (fill, track.getHeight() * 0.5f);
-    }
-}
-
-void ZandersPianoAudioProcessorEditor::drawVoicing (juce::Graphics& g, const Layout& L)
-{
-    const float s = L.s;
-
-    drawTracked (g, "VOICING", fonts.sans (10.0f * s), piano::textDim, L.voicingLabel, juce::Justification::centredLeft, 0.10f);
-    {
-        const float tone = toneParam->load();
-        const juce::String word = tone < 0.34f ? "WARM" : (tone > 0.66f ? "BRIGHT" : "NEUTRAL");
-        g.setFont (fonts.semi (10.0f * s));
-        g.setColour (piano::amber);
-        g.drawText (word, L.voicingLabel, juce::Justification::centredRight, false);
-    }
-
-    auto area = L.voicingBars;
-    const int N = PianoEngine::kNumBins;
-    const float gap = 2.0f * s;
-    const float barW = (area.getWidth() - (float) (N - 1) * gap) / (float) N;
-    for (int i = 0; i < N; ++i)
-    {
-        const float hv = juce::jlimit (0.0f, 1.0f, spectrumBins[i]);
-        const float bh = juce::jmax (1.0f, hv * area.getHeight());
-        const float bx = area.getX() + (float) i * (barW + gap);
-        auto bar = juce::Rectangle<float> (bx, area.getBottom() - bh, barW, bh);
-        g.setColour (piano::spectrum ((float) i / (float) (N - 1)).withAlpha (0.55f + 0.45f * hv));
-        g.fillRoundedRectangle (bar, juce::jmin (2.0f * s, barW * 0.5f));
-    }
-}
-
-void ZandersPianoAudioProcessorEditor::drawSliderLabels (juce::Graphics& g, const Layout& L)
-{
-    const float s = L.s;
-    for (int k = 0; k < 5; ++k)
-    {
-        drawTracked (g, kSliderLabels[k], fonts.sans (10.0f * s), piano::textDim,
-                     L.sliderLabel[k], juce::Justification::centredLeft, 0.08f);
-        g.setFont (fonts.mono (10.0f * s));
-        g.setColour (piano::textMid);
-        g.drawText (juce::String (juce::roundToInt ((float) sliders[(size_t) k].getValue() * 100.0f)) + "%",
-                    L.sliderLabel[k], juce::Justification::centredRight, false);
-    }
-}
-
-void ZandersPianoAudioProcessorEditor::presetClicked (int index)
-{
-    if (auto* pp = processorRef.apvts.getParameter ("preset"))
-        pp->setValueNotifyingHost (index / 3.0f);   // 4 choices -> normalised index/3
-}
-
-void ZandersPianoAudioProcessorEditor::syncFromParams()
-{
-    const int pre = juce::jlimit (0, 3, (int) presetParam->load());
-    if (pre != shownPreset)
-    {
-        shownPreset = pre;
-        for (int i = 0; i < 4; ++i)
-            presetChips[i]->setActiveState (i == pre);
-        repaint (layout.header.toNearestInt());
-    }
-
-    const bool mono = monoParam->load() >= 0.5f;
-    if (mono != shownMono)
-    {
-        shownMono = mono;
-        for (int i = 0; i < 3; ++i)
-            micKnobs[i]->setMono (mono);
-        repaint (layout.micHeader.getUnion (layout.stereoLR).toNearestInt());
-    }
-
-    viewButton.setAudience (perspParam->load() >= 0.5f);
-}
-
-void ZandersPianoAudioProcessorEditor::timerCallback()
-{
-    processorRef.copySpectrum (spectrumBins, PianoEngine::kNumBins);
-    sustainButton.setPedalActive (processorRef.isSustainActive());
-    syncFromParams();
-
-    repaint (layout.voicingBars.toNearestInt());
-    repaint (layout.outputLabel.getUnion (layout.outputTrack).toNearestInt());
-    repaint (layout.stereoLabel.getUnion (layout.stereoLR).toNearestInt());
-    repaint (layout.micHeader.toNearestInt());
-    keyboard.repaint();
-}
-
-void ZandersPianoAudioProcessorEditor::showSampleMenu()
+void ZandersPianoAudioProcessorEditor::showSourceMenu()
 {
     juce::PopupMenu m;
     const bool synth = processorRef.getSampleSourceName() == "Synthesized";
     const bool busy  = processorRef.isLoadingSamples();
 
     if (busy)
-        m.addItem (99, "Loading samples…", false, false);
+        m.addItem (99, juce::String::fromUTF8 ("Loading samples\xe2\x80\xa6"), false, false);
 
     m.addItem (1, "Synthesized (built-in)", ! busy, synth);
-    m.addItem (2, "Load sample folder…", ! busy);
+    m.addItem (2, juce::String::fromUTF8 ("Load sample folder\xe2\x80\xa6"), ! busy);
 
     m.addSeparator();
-    if (auto* sc = processorRef.apvts.getParameter ("studioChain"))
+    if (const auto* sc = processorRef.apvts.getParameter ("studioChain"))
         m.addItem (20, "Studio chain (EQ + compressor)", true, sc->getValue() >= 0.5f);
 
     if (! synth)
     {
         m.addSeparator();
-        m.addItem (3, processorRef.getSampleSourceName() + " — " + processorRef.getSampleSourceDetail(),
+        m.addItem (3, processorRef.getSampleSourceName() + juce::String::fromUTF8 (" \xe2\x80\x94 ")
+                          + processorRef.getSampleSourceDetail(),
                    false, false);
 
         // Velocity layers traded against memory: a full multi-layer grand piano
         // is about a gigabyte of RAM, which not every session can spare.
         const auto budget = processorRef.getLayerBudget();
         juce::PopupMenu layers;
-        layers.addItem (10, "All layers — best expression",  ! busy, budget == SampleLibrary::LayerBudget::Full);
-        layers.addItem (11, "8 layers — half the memory",    ! busy, budget == SampleLibrary::LayerBudget::Half);
-        layers.addItem (12, "4 layers — lightest",           ! busy, budget == SampleLibrary::LayerBudget::Light);
+        layers.addItem (10, juce::String::fromUTF8 ("All layers \xe2\x80\x94 best expression"), ! busy, budget == SampleLibrary::LayerBudget::Full);
+        layers.addItem (11, juce::String::fromUTF8 ("8 layers \xe2\x80\x94 half the memory"),   ! busy, budget == SampleLibrary::LayerBudget::Half);
+        layers.addItem (12, juce::String::fromUTF8 ("4 layers \xe2\x80\x94 lightest"),          ! busy, budget == SampleLibrary::LayerBudget::Light);
         m.addSubMenu ("Velocity layers", layers, ! busy);
     }
 
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&grandButton),
-                     [this] (int r)
+    // JUCE draws a pop-up menu in the app's default look unless told whose to use.
+    m.setLookAndFeel (&lnf);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&sourceKey),
+                     [safe = juce::Component::SafePointer<ZandersPianoAudioProcessorEditor> (this)] (int result)
                      {
-                         switch (r)
+                         if (safe == nullptr)
+                             return;
+                         auto& processor = safe->processorRef;
+                         switch (result)
                          {
-                             case 1:  processorRef.useSynth(); break;
-                             case 2:  chooseSampleFolder(); break;
-                             case 10: processorRef.setLayerBudget (SampleLibrary::LayerBudget::Full); break;
-                             case 11: processorRef.setLayerBudget (SampleLibrary::LayerBudget::Half); break;
-                             case 12: processorRef.setLayerBudget (SampleLibrary::LayerBudget::Light); break;
+                             case 1:  processor.useSynth(); safe->refreshSourceKey(); break;
+                             case 2:  safe->chooseSampleFolder(); break;
+                             case 10: processor.setLayerBudget (SampleLibrary::LayerBudget::Full); break;
+                             case 11: processor.setLayerBudget (SampleLibrary::LayerBudget::Half); break;
+                             case 12: processor.setLayerBudget (SampleLibrary::LayerBudget::Light); break;
                              case 20:
-                                 if (auto* sc = processorRef.apvts.getParameter ("studioChain"))
-                                 {
-                                     const bool on = sc->getValue() >= 0.5f;
-                                     sc->setValueNotifyingHost (on ? 0.0f : 1.0f);
-                                 }
+                                 if (auto* sc = processor.apvts.getParameter ("studioChain"))
+                                     sc->setValueNotifyingHost (sc->getValue() >= 0.5f ? 0.0f : 1.0f);
                                  break;
                              default: break;
                          }

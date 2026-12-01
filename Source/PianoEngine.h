@@ -47,6 +47,9 @@ public:
 
     static constexpr int kMaxVoices = 48;
     static constexpr int kNumBins   = 40;
+    // The band the spectrum bins cover, log-spaced (the editor's meter axis reads these).
+    static constexpr double kSpectrumLoHz = 30.0;
+    static constexpr double kSpectrumHiHz = 12000.0;
 
     // Per-mic stereo-width weights. Shared with the editor (which shows the
     // derived width) so the two can never drift apart.
@@ -289,7 +292,17 @@ public:
         // The rack the user built around this plugin sat after the piano's own
         // voicing and before anything protecting the output, so it goes here.
         // It reads and writes dryBus in place; the limiter still has the last word.
-        if (studioChainOn.load (std::memory_order_relaxed))
+        // Read once, so a switch made mid-block takes effect at the next block.
+        const bool chainOn = studioChainOn.load (std::memory_order_relaxed);
+
+        // While the chain is bypassed it isn't run, so its filters and its
+        // compressor still hold whatever was sounding when it was switched off.
+        // Coming back on, it starts clean rather than playing that out.
+        if (chainOn && ! studioWasOn)
+            studio.reset();
+        studioWasOn = chainOn;
+
+        if (chainOn)
         {
             if (flip)
                 for (int i = 0; i < n; ++i) std::swap (dryL[i], dryR[i]);
@@ -313,7 +326,7 @@ public:
         {
             float l = dryL[i], r = dryR[i];
 
-            if (! studioChainOn.load (std::memory_order_relaxed))
+            if (! chainOn)
             {
                 const float m = 0.5f * (l + r);
                 l = l + monoAmt * (m - l);
@@ -515,7 +528,7 @@ private:
 
     void binSpectrum() noexcept
     {
-        const double fLo = 30.0, fHi = 12000.0;
+        const double fLo = kSpectrumLoHz, fHi = kSpectrumHiHz;
         const double binHz = sr / (double) kFftSize;
         for (int k = 0; k < kNumBins; ++k)
         {
@@ -585,6 +598,7 @@ private:
     juce::IIRFilter toneL, toneR;
     StudioChain studio;
     std::atomic<bool> studioChainOn { true };
+    bool studioWasOn = true;   // audio thread only: whether the chain ran last block
 
     static constexpr double kRetriggerFade = 0.012;   // re-struck key, seconds
     static constexpr float  kPedalLpCoef    = 0.20f;  // ~1.5 kHz one-pole @ 44.1k

@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PianoEngine.h"
 #include "SampleLibrary.h"
+#include "Zanders/ZandersPresetManager.h"
 #include <memory>
 #include <vector>
 
@@ -12,6 +13,11 @@
     Host wrapper around PianoEngine. Owns the parameter tree (APVTS), routes MIDI
     (host + on-screen keyboard) and parameters into the engine each block, and
     manages the optional user sample library. The DSP lives in PianoEngine.h.
+
+    Presets (Zanders::PresetManager) are .zanderspiano files holding the sound:
+    the mic blend, the five faders, Mono, Perspective and the studio chain. They
+    leave out Sustain, which is the performance rather than the sound. The four
+    pianos the plug-in comes with are its factory presets.
 */
 class ZandersPianoAudioProcessor : public juce::AudioProcessor,
                                    private juce::AudioProcessorValueTreeState::Listener,
@@ -71,6 +77,11 @@ public:
     void useSynth();
     juce::String getSampleSourceName() const;
 
+    /** Goes up each time the sound source changes (a library loaded, or back
+        to the synth), so the editor can tell that one did without having to
+        catch the moment a load was running. */
+    juce::uint32 getSampleSourceRevision() const noexcept { return sourceRevision.load(); }
+
     /** How many velocity layers a sampled library keeps in memory. Changing it
         reloads the current folder (on a background thread). */
     SampleLibrary::LayerBudget getLayerBudget() const noexcept { return layerBudget; }
@@ -82,6 +93,12 @@ public:
     /** One-line description of the loaded library for the UI (layers, RAM). */
     juce::String getSampleSourceDetail() const;
 
+    /** The presets: the factory ones, the user's, and the one in use. */
+    Zanders::PresetManager& getPresets() noexcept { return presets; }
+
+    /** What the piano's presets are: the file type, what they leave out, the factory set. */
+    static Zanders::PresetManager::Config presetConfig();
+
     static constexpr int kNumPresets = 4;
 
 private:
@@ -91,6 +108,7 @@ private:
     void applyPreset (int index);
 
     PianoEngine engine;
+    Zanders::PresetManager presets { apvts, presetConfig() };
 
     std::atomic<float>* reverbParam   = nullptr;
     std::atomic<float>* toneParam     = nullptr;
@@ -148,9 +166,14 @@ private:
     std::atomic<bool> sourceChosenExplicitly { false };
 
     SampleLibrary::LayerBudget layerBudget = SampleLibrary::LayerBudget::Full;
+    // What the source is, for the UI and the saved state. Written by the loader
+    // thread when a decode ends and read by the message thread, so always under
+    // sourceInfoLock.
+    juce::CriticalSection sourceInfoLock;
     juce::String sampleSourceName;
     juce::String sampleSourceDetail;
     juce::String sampleFolderPath;          // persisted in plugin state
+    std::atomic<juce::uint32> sourceRevision { 0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZandersPianoAudioProcessor)
 };

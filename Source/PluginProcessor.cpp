@@ -30,6 +30,13 @@ static constexpr float kPresets[ZandersPianoAudioProcessor::kNumPresets][8] =
     { 0.82f, 0.50f, 0.82f, 0.50f, 0.30f, 0.25f, 0.60f, 0.90f }    // Cinematic
 };
 
+static constexpr const char* kPresetNames[ZandersPianoAudioProcessor::kNumPresets] =
+    { "Concert Grand", "Felt Intimate", "Pop Upright", "Cinematic" };
+
+static constexpr const char* kPresetParams[8] =
+    { ParamID::reverb, ParamID::tone, ParamID::dynamics, ParamID::pedalNoise,
+      ParamID::keyNoise, ParamID::micClose, ParamID::micMain, ParamID::micRoom };
+
 ZandersPianoAudioProcessor::ZandersPianoAudioProcessor()
     : juce::AudioProcessor (BusesProperties()
           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
@@ -96,7 +103,7 @@ ZandersPianoAudioProcessor::createParameterLayout()
         ParameterID { ParamID::perspective, 1 }, "Perspective", StringArray { "Player", "Audience" }, 0));
     layout.add (std::make_unique<AudioParameterChoice> (
         ParameterID { ParamID::preset, 1 }, "Preset",
-        StringArray { "Concert Grand", "Felt Intimate", "Pop Upright", "Cinematic" }, 0));
+        StringArray { kPresetNames, kNumPresets }, 0));
 
     return layout;
 }
@@ -183,11 +190,36 @@ void ZandersPianoAudioProcessor::handleAsyncUpdate()
 
 void ZandersPianoAudioProcessor::applyPreset (int index)
 {
-    const char* ids[8] = { ParamID::reverb, ParamID::tone, ParamID::dynamics, ParamID::pedalNoise,
-                           ParamID::keyNoise, ParamID::micClose, ParamID::micMain, ParamID::micRoom };
     for (int i = 0; i < 8; ++i)
-        if (auto* param = apvts.getParameter (ids[i]))
+        if (auto* param = apvts.getParameter (kPresetParams[i]))
             param->setValueNotifyingHost (kPresets[index][i]);   // 0..1 range -> normalised == value
+
+    // So the preset window names the piano the host picked: this property of the
+    // state is where Zanders::PresetManager keeps the name of the preset in use.
+    apvts.state.setProperty ("presetName", kPresetNames[index], nullptr);
+}
+
+// The host's `Preset` parameter picks one of the four pianos; the preset window
+// and the presets panel load the same four as files, beside the user's own.
+// Sustain is left out of a preset (it is the performance, not the sound), and
+// so is the `Preset` parameter itself.
+Zanders::PresetManager::Config ZandersPianoAudioProcessor::presetConfig()
+{
+    Zanders::PresetManager::Config config;
+    config.pluginName    = "Piano";
+    config.fileExtension = ".zanderspiano";
+    config.presetTag     = "ZANDERSPIANO_PRESET";
+    config.leftOut       = { ParamID::sustain, ParamID::preset };
+
+    for (int p = 0; p < kNumPresets; ++p)
+    {
+        Zanders::PresetManager::Factory factory;
+        factory.name = kPresetNames[p];
+        for (int i = 0; i < 8; ++i)
+            factory.values.emplace_back (kPresetParams[i], kPresets[p][i]);
+        config.factory.push_back (std::move (factory));
+    }
+    return config;
 }
 
 // ---------------------------------------------------------------------------
@@ -291,13 +323,17 @@ void ZandersPianoAudioProcessor::performLoad (const juce::File& folder,
     if (! superseded && lib != nullptr && ! lib->isEmpty())
     {
         const auto mb = (double) lib->memoryBytes() / (1024.0 * 1024.0);
-        sampleSourceDetail = juce::String (lib->numRootNotes()) + " notes, "
-                           + juce::String (lib->numLayers()) + " layers, "
-                           + (mb >= 1024.0 ? juce::String (mb / 1024.0, 2) + " GB"
-                                           : juce::String (mb, 0) + " MB");
-        sampleSourceName = lib->getName();
-        sampleFolderPath = folder.getFullPathName();
+        {
+            const juce::ScopedLock sl (sourceInfoLock);
+            sampleSourceDetail = juce::String (lib->numRootNotes()) + " notes, "
+                               + juce::String (lib->numLayers()) + " layers, "
+                               + (mb >= 1024.0 ? juce::String (mb / 1024.0, 2) + " GB"
+                                               : juce::String (mb, 0) + " MB");
+            sampleSourceName = lib->getName();
+            sampleFolderPath = folder.getFullPathName();
+        }
         swapLibrary (lib);
+        sourceRevision.fetch_add (1);
     }
 
     loadingSamples.store (false);
@@ -315,7 +351,7 @@ void ZandersPianoAudioProcessor::setLayerBudget (SampleLibrary::LayerBudget b)
     if (b == layerBudget) return;
     layerBudget = b;
 
-    const juce::File folder (sampleFolderPath);
+    const juce::File folder ([this] { const juce::ScopedLock sl (sourceInfoLock); return sampleFolderPath; }());
     if (folder.isDirectory())
     {
         const auto id = nextRequestId();
@@ -325,6 +361,7 @@ void ZandersPianoAudioProcessor::setLayerBudget (SampleLibrary::LayerBudget b)
 
 juce::String ZandersPianoAudioProcessor::getSampleSourceDetail() const
 {
+    const juce::ScopedLock sl (sourceInfoLock);
     return sampleSourceDetail;
 }
 
@@ -333,21 +370,29 @@ void ZandersPianoAudioProcessor::useSynth()
     sourceChosenExplicitly.store (true);
     nextRequestId();          // supersede any decode still running
 
-    sampleSourceName = "Synthesized";
-    sampleSourceDetail = {};
-    sampleFolderPath = {};
+    {
+        const juce::ScopedLock sl (sourceInfoLock);
+        sampleSourceName = "Synthesized";
+        sampleSourceDetail = {};
+        sampleFolderPath = {};
+    }
     swapLibrary (nullptr);
+    sourceRevision.fetch_add (1);
 }
 
 juce::String ZandersPianoAudioProcessor::getSampleSourceName() const
 {
+    const juce::ScopedLock sl (sourceInfoLock);
     return sampleSourceName.isEmpty() ? juce::String ("Synthesized") : sampleSourceName;
 }
 
 void ZandersPianoAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
-    state.setProperty ("sampleFolder", sampleFolderPath, nullptr);
+    {
+        const juce::ScopedLock sl (sourceInfoLock);
+        state.setProperty ("sampleFolder", sampleFolderPath, nullptr);
+    }
     state.setProperty ("layerBudget", (int) layerBudget, nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);

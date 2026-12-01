@@ -1,120 +1,63 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <array>
 #include "PluginProcessor.h"
 #include "PianoLookAndFeel.h"
+#include "Zanders/ZandersThemeSwitch.h"
+#include "Zanders/ZandersPresetWindow.h"
 
-// ===========================================================================
-// Custom widgets (native paint(), reusing the tape-stop idioms).
-// ===========================================================================
-
-/** Full-width SUSTAIN button: idle "SUSTAIN" / engaged "PEDAL DOWN". A real
-    toggle (ButtonAttachment -> `sustain`); can also show "engaged" when the
-    pedal is driven by MIDI CC64 via setPedalActive(). */
-class SustainButton : public juce::Button
+/**
+    A black push key with a painted legend and an amber lamp (the design
+    system's PushKey). A real toggling juce::Button, so a ButtonAttachment keeps
+    it in step with its parameter both ways. The lamp is lit while the key is
+    on; setHeld() lights it as well without changing the key (the sustain pedal
+    held down over MIDI). Designed 18 px tall, in bounds 20 px tall so its
+    shadow has room; draws at whatever size it is given.
+*/
+class LampKey : public juce::Button
 {
 public:
-    explicit SustainButton (PianoFonts& f) : juce::Button ("Sustain"), fonts (f)
+    explicit LampKey (const juce::String& legend) : juce::Button (legend)
     {
+        setButtonText (legend);
         setClickingTogglesState (true);
     }
 
-    void setPedalActive (bool b) { if (b != pedalActive) { pedalActive = b; repaint(); } }
-    bool isEngaged() const { return getToggleState() || pedalActive; }
-
-    void paintButton (juce::Graphics&, bool, bool shouldDrawDown) override;
-
-private:
-    PianoFonts& fonts;
-    bool pedalActive = false;
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SustainButton)
-};
-
-/** 15x15 check box + "MONO" label. Toggle (ButtonAttachment -> `mono`). */
-class MonoCheckbox : public juce::Button
-{
-public:
-    explicit MonoCheckbox (PianoFonts& f) : juce::Button ("Mono"), fonts (f)
+    void setHeld (bool shouldBeHeld)
     {
-        setClickingTogglesState (true);
+        if (shouldBeHeld != held)
+        {
+            held = shouldBeHeld;
+            repaint();
+        }
     }
 
-    void paintButton (juce::Graphics&, bool, bool) override;
+    bool isLit() const { return getToggleState() || held; }
+
+    void paintButton (juce::Graphics&, bool shouldDrawHighlighted, bool shouldDrawDown) override;
 
 private:
-    PianoFonts& fonts;
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MonoCheckbox)
+    bool held = false;
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LampKey)
 };
 
-/** "VIEW PLAYER/AUDIENCE" pill. Display state is set by the editor from the
-    perspective parameter; clicking flips it (handled by the editor's onClick). */
-class ViewPill : public juce::Button
-{
-public:
-    explicit ViewPill (PianoFonts& f) : juce::Button ("View"), fonts (f) {}
-
-    void setAudience (bool b) { if (b != audience) { audience = b; repaint(); } }
-    bool isAudience() const { return audience; }
-
-    void paintButton (juce::Graphics&, bool, bool) override;
-
-private:
-    PianoFonts& fonts;
-    bool audience = false;
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ViewPill)
-};
-
-/** A preset chip. Active/inactive styling; click handled by the editor. */
-class PresetChip : public juce::Button
-{
-public:
-    PresetChip (PianoFonts& f, juce::String labelText)
-        : juce::Button (labelText), fonts (f), text (std::move (labelText)) {}
-
-    void setActiveState (bool b) { if (b != active) { active = b; repaint(); } }
-    const juce::String& getText() const { return text; }
-
-    void paintButton (juce::Graphics&, bool, bool) override;
-
-private:
-    PianoFonts& fonts;
-    juce::String text;
-    bool active = false;
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PresetChip)
-};
-
-/** A mic knob: a 270 deg arc gauge driven by a hidden Slider (so a
-    SliderAttachment keeps it bound to micClose/Main/Room). Vertical drag sets
-    the level; greys out when MONO is on. */
-class MicKnob : public juce::Component
-{
-public:
-    MicKnob (PianoFonts& f, juce::Colour accentColour, juce::String labelText);
-
-    juce::Slider& getSlider() { return slider; }
-    void setMono (bool b) { if (b != mono) { mono = b; repaint(); } }
-
-    void paint (juce::Graphics&) override;
-    void mouseDown (const juce::MouseEvent&) override;
-    void mouseDrag (const juce::MouseEvent&) override;
-
-private:
-    PianoFonts& fonts;
-    juce::Colour accent;
-    juce::String label;
-    juce::Slider slider;     // hidden value holder (range 0..1), attached to a param
-    bool  mono = false;
-    double dragStartValue = 0.0;
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MicKnob)
-};
-
-/** The 3-octave on-screen keyboard (21 white keys + sharps). Mouse plays notes
-    through the processor's MidiKeyboardState; keys glow from each note's live
-    voice level (a decaying trail), repainted by the editor's timer. */
+/**
+    The three-octave keybed (C2 to B4) set into the plate, under a row of amber
+    lamps, one per key. The keys are physical parts, so they never glow: a key
+    that is held (by the mouse or over MIDI) is drawn pressed in, and the lamp
+    above a key shows how loudly its note is sounding right now, fading as the
+    note rings out. The mouse plays notes through the processor's
+    MidiKeyboardState. Designed 92 px tall: 8 for the lamps, 6 clear, 78 of keys.
+*/
 class PianoKeyboard : public juce::Component
 {
 public:
     explicit PianoKeyboard (ZandersPianoAudioProcessor& p) : processor (p) {}
+
+    /** Reads which keys are held and how loud each note is; repaints only when
+        that changed. From the editor's timer. */
+    void refresh();
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -122,24 +65,44 @@ public:
     void mouseUp   (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
 
+    static constexpr int kNumWhite  = 21;
+    static constexpr int kFirstNote = 36;               // C2
+    static constexpr int kNumNotes  = 12 * (kNumWhite / 7);
+
 private:
-    static constexpr int kNumWhite = 21;
-    static int whitePitch (int whiteIndex);
-    int noteAt (juce::Point<float> pos) const;
+    static int  whitePitch (int whiteIndex);
+    static bool hasSharp (int whiteIndex);
+
+    float unit() const                       { return (float) getHeight() / 92.0f; }
+    juce::Rectangle<float> lampRow() const;
+    juce::Rectangle<float> keybed() const;   // the window cut into the plate
+    juce::Rectangle<float> keysArea() const; // the keys inside it
+    float lampX (int note) const;
+    int   noteAt (juce::Point<float> pos) const;
 
     void playNote (int note);
     void stopNote();
 
     ZandersPianoAudioProcessor& processor;
     int currentNote = -1;
+    std::array<juce::uint8, (size_t) kNumNotes> lampLevel {};   // 0 to 255
+    std::array<bool, (size_t) kNumNotes>        keyDown {};
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PianoKeyboard)
 };
 
-// ===========================================================================
-// Editor
-// ===========================================================================
+/**
+    Zanders Piano in the Zanders rack look (Zanders Plugins Designs): a brushed
+    faceplate with the preset window, the theme switch and the sound-source key
+    in its header; three mic knobs over an LED strip that names them; the
+    SUSTAIN, MONO and AUDIENCE keys; the output's spectrum, stereo image and
+    level as LED meters; five faders under an engraved divider; and the keybed.
+    Light, dark or Auto, shared with every Zanders plug-in. A 30 Hz timer reads
+    the engine's thread-safe telemetry to drive the meters and the key lamps.
+*/
 class ZandersPianoAudioProcessorEditor : public juce::AudioProcessorEditor,
-                                         private juce::Timer
+                                         private juce::Timer,
+                                         private Zanders::ThemeManager::Listener
 {
 public:
     explicit ZandersPianoAudioProcessorEditor (ZandersPianoAudioProcessor&);
@@ -148,82 +111,86 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    // The design's 1.0 scale (the dark card, incl. its 24/26 padding).
-    static constexpr float designWidth  = 900.0f;
-    static constexpr float designHeight = 561.0f;
+    // The face at 1x. It scales from 1x to 2x as one picture.
+    static constexpr float designWidth  = 800.0f;
+    static constexpr float designHeight = 490.0f;
 
 private:
     using APVTS = juce::AudioProcessorValueTreeState;
 
+    static constexpr int kNumMics   = 3;
+    static constexpr int kNumFaders = 5;
+
+    // Every part's rectangle, in pixels.
     struct Layout
     {
         float s = 1.0f;
-        juce::Rectangle<float> panel, header;
-        juce::Rectangle<float> micHeader, viewPill;
-        juce::Rectangle<float> micKnob[3];
-        juce::Rectangle<float> monoBox;
-        juce::Rectangle<float> stereoLabel, stereoTrack, stereoLR;
-        juce::Rectangle<float> outputLabel, outputTrack;
-        juce::Rectangle<float> sustain;
-        juce::Rectangle<float> voicingLabel, voicingBars, gridDivider;
-        juce::Rectangle<float> sliderLabel[5], sliderTrack[5];
-        juce::Rectangle<float> kbDivider, kbCaption, keyboard;
+        juce::Rectangle<float> content;      // the face inside its space-26 padding
+        juce::Rectangle<float> header;
+        juce::Rectangle<float> presetWindow, themeSwitch, sourceKey;
+        juce::Rectangle<float> micLabel;
+        std::array<juce::Rectangle<float>, kNumMics> micKnob;
+        juce::Rectangle<float> strip;
+        std::array<juce::Rectangle<float>, 3> key;
+        juce::Rectangle<float> voicingLabel, voicing, voicingAxis;
+        juce::Rectangle<float> stereoLabel, stereo, stereoAxis;
+        juce::Rectangle<float> outputLabel, output;
+        float dividerY = 0.0f;
+        std::array<juce::Rectangle<float>, kNumFaders> faderLabel, faderTrack;
+        juce::Rectangle<float> keyboard;
     };
 
     Layout computeLayout (float widthPx) const;
+
     void timerCallback() override;
-    void rebuildBackground();
+    void themeChanged() override;
 
-    void drawHeader     (juce::Graphics&, const Layout&);
-    void drawStereoMeter (juce::Graphics&, const Layout&);
-    void drawOutputMeter (juce::Graphics&, const Layout&);
-    void drawVoicing    (juce::Graphics&, const Layout&);
-    void drawSliderLabels (juce::Graphics&, const Layout&);
+    // Paint helpers: they only read member state and draw.
+    void drawHeader      (juce::Graphics&, const Zanders::Theme&) const;
+    void drawMicStrip    (juce::Graphics&, const Zanders::Theme&) const;
+    void drawVoicing     (juce::Graphics&, const Zanders::Theme&) const;
+    void drawStereoImage (juce::Graphics&, const Zanders::Theme&) const;
+    void drawOutput      (juce::Graphics&, const Zanders::Theme&) const;
+    void drawFaderLabels (juce::Graphics&, const Zanders::Theme&) const;
 
-    void positionTextComponents (const Layout&);
-    void setupSlider (int index, const char* paramID, juce::Colour from, juce::Colour to);
-
-    void presetClicked (int index);
-    void syncFromParams();
-
-    void showSampleMenu();
+    void repaintArea (juce::Rectangle<float> area);
+    void refreshSourceKey();
+    void showSourceMenu();
     void chooseSampleFolder();
 
     ZandersPianoAudioProcessor& processorRef;
 
-    PianoFonts fonts;
-    ZandersPianoLookAndFeel lnf;
+    PianoLookAndFeel          lnf;
+    Zanders::Draw::PlateCache plate;
+    juce::TooltipWindow       tooltips { this, 700 };
+    Layout                    layout;
 
-    SustainButton sustainButton { fonts };
-    MonoCheckbox  monoButton    { fonts };
-    ViewPill      viewButton    { fonts };
-    PianoKeyboard keyboard       { processorRef };
-
-    // Invisible hit target over the painted "GRAND" pill -> sample-source menu.
-    juce::TextButton grandButton;
+    Zanders::ThemeSwitch  themeSwitch;
+    Zanders::PresetWindow presetWindow { processorRef.getPresets(), designWidth };
+    juce::TextButton      sourceKey;   // SAMPLED / SYNTH, with a status lamp: opens the sound-source menu
     std::unique_ptr<juce::FileChooser> chooser;
-    juce::Rectangle<float> grandPillBounds;
 
-    juce::OwnedArray<PresetChip> presetChips;
-    juce::OwnedArray<MicKnob>    micKnobs;
-    std::array<juce::Slider, 5>  sliders;
+    std::array<juce::Slider, kNumMics>   micKnobs;
+    std::array<juce::Slider, kNumFaders> faders;
+    LampKey sustainKey  { "SUSTAIN" };
+    LampKey monoKey     { "MONO" };
+    LampKey audienceKey { "AUDIENCE" };
+    PianoKeyboard keyboard { processorRef };
 
-    std::unique_ptr<APVTS::ButtonAttachment> sustainAttachment, monoAttachment;
-    std::array<std::unique_ptr<APVTS::SliderAttachment>, 5> sliderAttachments;
-    std::array<std::unique_ptr<APVTS::SliderAttachment>, 3> micAttachments;
+    std::array<std::unique_ptr<APVTS::SliderAttachment>, kNumMics>   micAttachments;
+    std::array<std::unique_ptr<APVTS::SliderAttachment>, kNumFaders> faderAttachments;
+    std::unique_ptr<APVTS::ButtonAttachment> sustainAttachment, monoAttachment, audienceAttachment;
 
-    std::atomic<float>* presetParam = nullptr;
-    std::atomic<float>* perspParam  = nullptr;
-    std::atomic<float>* monoParam   = nullptr;
-    std::atomic<float>* toneParam   = nullptr;
+    std::atomic<float>* toneParam = nullptr;
 
-    int   shownPreset = -1;
-    bool  shownMono = false;
-    float spectrumBins[PianoEngine::kNumBins] = { };
-
-    juce::Image background;
-
-    Layout layout;
+    // What the meters last showed, so the timer repaints only what changed.
+    std::array<float, PianoEngine::kNumBins> spectrumBins {};
+    bool  shownLoading  = false;
+    juce::uint32 shownSourceRevision = 0;
+    float shownOutputDb = -100.0f;
+    int   shownVoice    = -1;
+    bool  shownMono     = false;
+    bool  shownAudience = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZandersPianoAudioProcessorEditor)
 };

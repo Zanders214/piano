@@ -1,5 +1,10 @@
 # Handoff: ZandersPiano — Neon Grand Piano Instrument Plugin
 
+> **Superseded look.** The plugin's editor now follows the **Zanders Plugins Designs**
+> design system (the rack-hardware look shared by every Zanders plug-in; see
+> `Source/Zanders/` and the root README). This handoff is kept for provenance: its
+> parameters, presets and behaviour notes still hold, its colours, type and layout do not.
+
 ## Overview
 ZandersPiano is a virtual **grand piano instrument plugin** for Ableton Live (and any
 VST3/AU/CLAP host). This package documents the **"Neon Grand" UI** — a dark, landscape
