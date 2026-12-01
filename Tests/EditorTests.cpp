@@ -81,6 +81,35 @@ void render (ZandersPianoAudioProcessor& p, double seconds)
     }
 }
 
+/** A folder holding one short sampled note (C4.wav), enough to count as a sample library. */
+juce::File makeSampleFolder (const juce::File& root)
+{
+    const auto folder = root.getChildFile ("Tiny Piano");
+    folder.createDirectory();
+
+    juce::AudioBuffer<float> note (1, 4800);
+    for (int i = 0; i < note.getNumSamples(); ++i)
+        note.setSample (0, i, 0.5f * std::sin (juce::MathConstants<float>::twoPi * 261.63f * (float) i / (float) sampleRate));
+
+    auto stream = std::make_unique<juce::FileOutputStream> (folder.getChildFile ("C4.wav"));
+    if (stream->openedOk())
+        if (std::unique_ptr<juce::AudioFormatWriter> writer { juce::WavAudioFormat().createWriterFor (stream.get(), sampleRate, 1, 16, {}, 0) })
+        {
+            stream.release();   // the writer owns it now
+            writer->writeFromAudioSampleBuffer (note, 0, note.getNumSamples());
+        }
+    return folder;
+}
+
+/** The legend on the header's sound-source key. */
+juce::String sourceKeyLegend (juce::Component& editor)
+{
+    for (auto* child : editor.getChildren())
+        if (const auto* key = dynamic_cast<juce::TextButton*> (child))
+            return key->getButtonText();
+    return {};
+}
+
 /** Whether a picture has something drawn in it: more than a few colours. */
 bool hasPicture (const juce::Image& image)
 {
@@ -158,6 +187,27 @@ void testHostPresetParameter (ZandersPianoAudioProcessor& p)
     pump (3);   // the parameter is applied on the message thread
     check (matches (p, factory[3]), "choosing a piano there sets its sound");
     check (p.getPresets().getCurrentName() == factory[3].name, "and names it as the preset in use");
+}
+
+void testSourceKey (ZandersPianoAudioProcessor& p, const juce::File& root)
+{
+    std::printf ("Sound-source key:\n");
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+    pump (2);
+    check (sourceKeyLegend (*editor) == "SYNTH", "it reads SYNTH on the built-in voice");
+
+    // Loaded here in one go, so the editor's timer never sees a load in
+    // progress: as when another instance already holds the library.
+    const auto revision = p.getSampleSourceRevision();
+    p.loadSampleFolder (makeSampleFolder (root));
+    check (p.getSampleSourceName() == "Tiny Piano" && p.getSampleSourceRevision() != revision,
+           "a folder of samples loads, and counts as a change of source");
+    pump (3);
+    check (sourceKeyLegend (*editor) == "SAMPLED", "the key follows a load that finished between two timer ticks");
+
+    p.useSynth();
+    pump (3);
+    check (sourceKeyLegend (*editor) == "SYNTH", "and going back to the built-in voice");
 }
 
 void testEditor (ZandersPianoAudioProcessor& p, const juce::File& snapshots)
@@ -267,6 +317,7 @@ int main (int argc, char* argv[])
 
         testPresets (p);
         testHostPresetParameter (p);
+        testSourceKey (p, root);
         testEditor (p, snapshots);
     }
 

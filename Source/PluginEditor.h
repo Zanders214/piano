@@ -186,7 +186,7 @@ private:
     // What the meters last showed, so the timer repaints only what changed.
     std::array<float, PianoEngine::kNumBins> spectrumBins {};
     bool  shownLoading  = false;
-    bool  sourceIsSynth = true;
+    juce::uint32 shownSourceRevision = 0;
     float shownOutputDb = -100.0f;
     int   shownVoice    = -1;
     bool  shownMono     = false;

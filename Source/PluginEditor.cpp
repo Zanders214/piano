@@ -421,7 +421,10 @@ void ZandersPianoAudioProcessorEditor::timerCallback()
 {
     presetWindow.refresh();   // a preset may have come in from the host or another editor
     sustainKey.setHeld (processorRef.isSustainActive());
-    if (processorRef.isLoadingSamples() != shownLoading)
+    // By its revision as well as the loading flag: a library another instance
+    // already holds loads in less time than one timer tick.
+    if (processorRef.isLoadingSamples() != shownLoading
+          || processorRef.getSampleSourceRevision() != shownSourceRevision)
         refreshSourceKey();
     keyboard.refresh();
 
@@ -743,17 +746,16 @@ void ZandersPianoAudioProcessorEditor::paint (juce::Graphics& g)
 // --- Sound source ------------------------------------------------------------
 void ZandersPianoAudioProcessorEditor::refreshSourceKey()
 {
-    // The source's name is written by the loader thread when a decode ends, so
-    // it is only read here once no decode is running, never polled.
-    shownLoading = processorRef.isLoadingSamples();
-    if (! shownLoading)
-    {
-        sourceIsSynth = processorRef.getSampleSourceName() == "Synthesized";
-        sourceKey.setTooltip (sourceIsSynth
-                                  ? juce::String ("Sound source: the built-in synthesized piano. Click to load a folder of piano samples.")
-                                  : "Sound source: " + processorRef.getSampleSourceName() + " ("
-                                        + processorRef.getSampleSourceDetail() + "). Click to change it.");
-    }
+    // The revision first: a change that lands while this runs is then seen as
+    // new on the next tick, instead of being missed.
+    shownSourceRevision = processorRef.getSampleSourceRevision();
+    shownLoading        = processorRef.isLoadingSamples();
+
+    const auto name = processorRef.getSampleSourceName();
+    const bool sourceIsSynth = name == "Synthesized";
+    sourceKey.setTooltip (sourceIsSynth
+                              ? juce::String ("Sound source: the built-in synthesized piano. Click to load a folder of piano samples.")
+                              : "Sound source: " + name + " (" + processorRef.getSampleSourceDetail() + "). Click to change it.");
 
     juce::String legend = sourceIsSynth ? "SYNTH" : "SAMPLED";
     if (shownLoading)

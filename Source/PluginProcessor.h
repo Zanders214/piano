@@ -77,6 +77,11 @@ public:
     void useSynth();
     juce::String getSampleSourceName() const;
 
+    /** Goes up each time the sound source changes (a library loaded, or back
+        to the synth), so the editor can tell that one did without having to
+        catch the moment a load was running. */
+    juce::uint32 getSampleSourceRevision() const noexcept { return sourceRevision.load(); }
+
     /** How many velocity layers a sampled library keeps in memory. Changing it
         reloads the current folder (on a background thread). */
     SampleLibrary::LayerBudget getLayerBudget() const noexcept { return layerBudget; }
@@ -161,9 +166,14 @@ private:
     std::atomic<bool> sourceChosenExplicitly { false };
 
     SampleLibrary::LayerBudget layerBudget = SampleLibrary::LayerBudget::Full;
+    // What the source is, for the UI and the saved state. Written by the loader
+    // thread when a decode ends and read by the message thread, so always under
+    // sourceInfoLock.
+    juce::CriticalSection sourceInfoLock;
     juce::String sampleSourceName;
     juce::String sampleSourceDetail;
     juce::String sampleFolderPath;          // persisted in plugin state
+    std::atomic<juce::uint32> sourceRevision { 0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZandersPianoAudioProcessor)
 };

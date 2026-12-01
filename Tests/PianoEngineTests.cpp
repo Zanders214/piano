@@ -566,6 +566,38 @@ void testConcurrentLoadCoalescing()
     dir.deleteRecursively();
 }
 
+// ---- The studio chain starts clean when it is switched back on. ------------
+// While it is bypassed its filters and compressor are not run, so they still
+// hold whatever was sounding when it was switched off. Switched back on over
+// silence, it must stay silent rather than play that old state out.
+void testStudioChainReenabledClean()
+{
+    std::printf ("Studio chain re-enabled after a bypass:\n");
+    constexpr double sr = 44100.0;
+    PianoEngine e; e.prepare (sr, 2, kBlock);
+    auto p = defaults();
+    p.studioChain = true;
+    e.setParams (p);
+
+    e.noteOn (48, 1.0f);
+    render (e, sr, 0.3);            // the chain is working on a loud note
+
+    p.studioChain = false;
+    e.setParams (p);
+    render (e, sr, 0.1);            // bypassed mid-note
+    e.noteOff (48);
+    const auto silence = render (e, sr, 12.0);   // the note and its reverb die away
+    const double quiet = tailRms (silence, 0.02);
+
+    p.studioChain = true;
+    e.setParams (p);
+    const auto back = render (e, sr, 0.1);
+    const double after = regionRms (back, 0, back.getNumSamples());
+
+    check (quiet < 1.0e-5, "the piano has gone silent while bypassed (" + std::to_string (quiet) + ")");
+    check (after < 1.0e-4, "switching the chain back on adds no sound of its own (" + std::to_string (after) + ")");
+}
+
 int main()
 {
     std::printf ("PianoEngine unit tests\n======================\n");
@@ -585,6 +617,7 @@ int main()
     testSampleLibraryLayers();
     testSampleSourceSwapSafety();
     testConcurrentLoadCoalescing();
+    testStudioChainReenabledClean();
 
     std::printf ("======================\n%s\n",
                  failures == 0 ? "ALL TESTS PASSED" : "TESTS FAILED");

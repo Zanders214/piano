@@ -323,13 +323,17 @@ void ZandersPianoAudioProcessor::performLoad (const juce::File& folder,
     if (! superseded && lib != nullptr && ! lib->isEmpty())
     {
         const auto mb = (double) lib->memoryBytes() / (1024.0 * 1024.0);
-        sampleSourceDetail = juce::String (lib->numRootNotes()) + " notes, "
-                           + juce::String (lib->numLayers()) + " layers, "
-                           + (mb >= 1024.0 ? juce::String (mb / 1024.0, 2) + " GB"
-                                           : juce::String (mb, 0) + " MB");
-        sampleSourceName = lib->getName();
-        sampleFolderPath = folder.getFullPathName();
+        {
+            const juce::ScopedLock sl (sourceInfoLock);
+            sampleSourceDetail = juce::String (lib->numRootNotes()) + " notes, "
+                               + juce::String (lib->numLayers()) + " layers, "
+                               + (mb >= 1024.0 ? juce::String (mb / 1024.0, 2) + " GB"
+                                               : juce::String (mb, 0) + " MB");
+            sampleSourceName = lib->getName();
+            sampleFolderPath = folder.getFullPathName();
+        }
         swapLibrary (lib);
+        sourceRevision.fetch_add (1);
     }
 
     loadingSamples.store (false);
@@ -347,7 +351,7 @@ void ZandersPianoAudioProcessor::setLayerBudget (SampleLibrary::LayerBudget b)
     if (b == layerBudget) return;
     layerBudget = b;
 
-    const juce::File folder (sampleFolderPath);
+    const juce::File folder ([this] { const juce::ScopedLock sl (sourceInfoLock); return sampleFolderPath; }());
     if (folder.isDirectory())
     {
         const auto id = nextRequestId();
@@ -357,6 +361,7 @@ void ZandersPianoAudioProcessor::setLayerBudget (SampleLibrary::LayerBudget b)
 
 juce::String ZandersPianoAudioProcessor::getSampleSourceDetail() const
 {
+    const juce::ScopedLock sl (sourceInfoLock);
     return sampleSourceDetail;
 }
 
@@ -365,21 +370,29 @@ void ZandersPianoAudioProcessor::useSynth()
     sourceChosenExplicitly.store (true);
     nextRequestId();          // supersede any decode still running
 
-    sampleSourceName = "Synthesized";
-    sampleSourceDetail = {};
-    sampleFolderPath = {};
+    {
+        const juce::ScopedLock sl (sourceInfoLock);
+        sampleSourceName = "Synthesized";
+        sampleSourceDetail = {};
+        sampleFolderPath = {};
+    }
     swapLibrary (nullptr);
+    sourceRevision.fetch_add (1);
 }
 
 juce::String ZandersPianoAudioProcessor::getSampleSourceName() const
 {
+    const juce::ScopedLock sl (sourceInfoLock);
     return sampleSourceName.isEmpty() ? juce::String ("Synthesized") : sampleSourceName;
 }
 
 void ZandersPianoAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
-    state.setProperty ("sampleFolder", sampleFolderPath, nullptr);
+    {
+        const juce::ScopedLock sl (sourceInfoLock);
+        state.setProperty ("sampleFolder", sampleFolderPath, nullptr);
+    }
     state.setProperty ("layerBudget", (int) layerBudget, nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
