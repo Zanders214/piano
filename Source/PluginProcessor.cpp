@@ -18,6 +18,7 @@ namespace ParamID
     static constexpr const char* mono        = "mono";
     static constexpr const char* perspective = "perspective";
     static constexpr const char* preset      = "preset";
+    static constexpr const char* studioChain = "studioChain";
 }
 
 // Preset rows: reverb, tone, dynamics, pedalNoise, keyNoise, micClose, micMain, micRoom.
@@ -44,6 +45,7 @@ ZandersPianoAudioProcessor::ZandersPianoAudioProcessor()
     micRoomParam  = apvts.getRawParameterValue (ParamID::micRoom);
     sustainParam  = apvts.getRawParameterValue (ParamID::sustain);
     monoParam     = apvts.getRawParameterValue (ParamID::mono);
+    studioParam   = apvts.getRawParameterValue (ParamID::studioChain);
     perspParam    = apvts.getRawParameterValue (ParamID::perspective);
 
     apvts.addParameterListener (ParamID::preset, this);
@@ -87,6 +89,9 @@ ZandersPianoAudioProcessor::createParameterLayout()
 
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamID::sustain, 1 }, "Sustain", false));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamID::mono, 1 }, "Mono", false));
+    // The rack the user built in Ableton, measured and reproduced in the
+    // engine. On by default: it is the sound the plugin is meant to have.
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamID::studioChain, 1 }, "Studio Chain", true));
     layout.add (std::make_unique<AudioParameterChoice> (
         ParameterID { ParamID::perspective, 1 }, "Perspective", StringArray { "Player", "Audience" }, 0));
     layout.add (std::make_unique<AudioParameterChoice> (
@@ -139,6 +144,7 @@ void ZandersPianoAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     p.micMain    = micMainParam->load();
     p.micRoom    = micRoomParam->load();
     p.mono       = monoParam->load() >= 0.5f;
+    p.studioChain = studioParam->load() >= 0.5f;
     p.perspective = perspParam->load() >= 0.5f ? PianoEngine::Perspective::Audience
                                                : PianoEngine::Perspective::Player;
     engine.setParams (p);

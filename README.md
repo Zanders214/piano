@@ -65,7 +65,7 @@ Anything that could step discontinuously is ramped: a smoothstep attack, a felt-
 release (faster in the treble than the bass), a short fade before a voice is culled or a
 key re-struck, and a ramp-in on the pedal/key mechanical noise. The voices feed a mic blend (stereo width + level from the three knobs), a shared
 reverb, a tone-tilt shelf, optional mono sum, the perspective L/R swap, and a `tanh` master
-soft-clip. Every parameter is smoothed, so preset changes glide instead of clicking, and
+peak limiter. Every parameter is smoothed, so preset changes glide instead of clicking, and
 `process()` makes no allocations on the audio thread. Live UI state is published once per
 block through `std::atomic` and read lock-free by the editor.
 
@@ -122,6 +122,65 @@ Decoded PCM is stored as 16-bit rather than float, halving memory at a quantisat
 Release/sympathetic-resonance samples and disk streaming are future work; the library is
 loaded fully into memory.
 
+### Studio chain
+
+`Source/StudioChain.h` reproduces the processing rack the user built around this
+plugin in Ableton (`PresetZandersPiano.adg`), so the piano sounds that way out of
+the box. It is on by default and can be switched off from the **GRAND** menu
+(parameter `studioChain`).
+
+The rack was:
+
+    Piano (AU) -> Utility -7.0 dB -> FabFilter Pro-C 2 -> Pro-Q 4 -> Pro-Q 4 -> Utility 0 dB
+
+Those settings were **measured, not parsed**: FabFilter state is proprietary
+binary inside the `.adg`, and a misparse would silently produce the wrong curve.
+Each plugin was loaded in a small host with the exact state Ableton had saved,
+then swept. What it does:
+
+| Stage | Measured |
+|---|---|
+| Compressor | threshold ~-17 dBFS, ratio ~4:1, wide soft knee, fast attack, ~150 ms release, +2.83 dB makeup |
+| EQ | 24 dB/oct high-pass ~126 Hz; broad -1.3 dB scoop near 525 Hz; high shelf to +16.3 dB, half gain ~3.2 kHz |
+
+The reproduction is accurate to **0.29 dB mean (1.5 dB worst)** on the EQ curve
+and **0.07 dB mean (0.27 dB worst)** on the compression curve.
+
+One deliberate deviation: their Utility trimmed -7.0 dB into the compressor, but
+that trim was set against the plugin's older, hotter output. The level has since
+dropped about 3.5 dB, so the chain trims **-3.5 dB** instead — the compressor is
+then driven exactly as hard as it was in the original session. Trimming the full
+-7 dB would under-drive it and lose the sound it was set up to produce.
+
+### Output stage and levels
+
+The master stage is a gain-riding peak limiter (3 ms attack, 150 ms release,
+threshold -1.4 dBFS, linked across channels) followed by a soft clipper that is
+exactly linear below -0.7 dBFS and only catches the limiter's attack overshoot.
+
+It used to be a bare `tanh` on every sample. That is nonlinear *everywhere* — at
+-6 dBFS it already bent the waveform by half a dB — so ordinary playing was being
+waveshaped, and the odd harmonics that produces read as grit on a piano.
+
+Synth partials also start at a random phase per voice. With every partial
+starting at zero, voices summed almost coherently (a two-note chord peaked
++5.4 dB over one note, against +3 for incoherent summing), so chords ran out of
+headroom far earlier than their loudness warranted. The smoothstep attack still
+starts the envelope at zero, so a non-zero first sample cannot click.
+
+Measured, with the default mic blend (single fortissimo note, RMS):
+
+| | 1 note ff | 6 notes f | 10 notes ff |
+|---|---|---|---|
+| Sampled peak | -8.2 dBFS | -1.7 dBFS | -0.0 dBFS |
+| Synth peak   | -10.6 dBFS | -0.0 dBFS | 0.0 dBFS |
+| Limiter gain reduction | 0.0 dB | 0.0 dB | 2.0 dB |
+
+The two sources are level-matched (-22.9 vs -23.0 dBFS RMS for a single
+fortissimo note), so switching between them doesn't jump. The limiter only
+engages on a dense fortissimo chord; anything up to a six-note forte passes
+through untouched.
+
 ## Building
 
 Requires **CMake ≥ 3.22** and a C++17 compiler. JUCE is pulled automatically via CMake
@@ -131,6 +190,24 @@ access to GitHub.
 ```sh
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
+```
+
+### macOS code signing
+
+Builds are ad-hoc signed. From macOS 26, Gatekeeper refuses to load ad-hoc
+signed **VST3** bundles into a host ("library load disallowed by system policy"),
+and offers only to move the plugin to the bin; the **AU** build is unaffected and
+loads normally. For the same reason `VST3_AUTO_MANIFEST` is off — the manifest
+helper has to `dlopen` the bundle it just built, and that fails for the same
+reason, taking the build with it.
+
+Use the AU locally. Shipping the VST3 to anyone (including yourself on macOS 26)
+requires signing with a Developer ID Application certificate and notarising:
+
+```sh
+codesign --force --options runtime --timestamp   --sign "Developer ID Application: <your name> (<team id>)" "Zanders Piano.vst3"
+xcrun notarytool submit "Zanders Piano.vst3.zip" --keychain-profile <profile> --wait
+xcrun stapler staple "Zanders Piano.vst3"
 ```
 
 Build products land under `build/ZandersPiano_artefacts/Release/`:

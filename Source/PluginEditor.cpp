@@ -877,6 +877,10 @@ void ZandersPianoAudioProcessorEditor::showSampleMenu()
     m.addItem (1, "Synthesized (built-in)", ! busy, synth);
     m.addItem (2, "Load sample folder…", ! busy);
 
+    m.addSeparator();
+    if (auto* sc = processorRef.apvts.getParameter ("studioChain"))
+        m.addItem (20, "Studio chain (EQ + compressor)", true, sc->getValue() >= 0.5f);
+
     if (! synth)
     {
         m.addSeparator();
@@ -903,6 +907,13 @@ void ZandersPianoAudioProcessorEditor::showSampleMenu()
                              case 10: processorRef.setLayerBudget (SampleLibrary::LayerBudget::Full); break;
                              case 11: processorRef.setLayerBudget (SampleLibrary::LayerBudget::Half); break;
                              case 12: processorRef.setLayerBudget (SampleLibrary::LayerBudget::Light); break;
+                             case 20:
+                                 if (auto* sc = processorRef.apvts.getParameter ("studioChain"))
+                                 {
+                                     const bool on = sc->getValue() >= 0.5f;
+                                     sc->setValueNotifyingHost (on ? 0.0f : 1.0f);
+                                 }
+                                 break;
                              default: break;
                          }
                      });

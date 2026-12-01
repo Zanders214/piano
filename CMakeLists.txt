@@ -40,6 +40,12 @@ juce_add_plugin(ZandersPiano
     IS_MIDI_EFFECT              FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     COPY_PLUGIN_AFTER_BUILD     FALSE
+    # The VST3 manifest helper has to dlopen the freshly built bundle to generate
+    # moduleinfo.json. macOS 26 refuses to load ad-hoc signed code into another
+    # process ("library load disallowed by system policy"), so the step fails and
+    # takes the whole build with it. moduleinfo.json is an optional scan-time
+    # optimisation; hosts fall back to loading the plugin without it.
+    VST3_AUTO_MANIFEST          FALSE
     VST3_CATEGORIES             Instrument
     AU_MAIN_TYPE                kAudioUnitType_MusicDevice)
 
