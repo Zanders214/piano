@@ -47,6 +47,9 @@ public:
 
     static constexpr int kMaxVoices = 48;
     static constexpr int kNumBins   = 40;
+    // The band the spectrum bins cover, log-spaced (the editor's meter axis reads these).
+    static constexpr double kSpectrumLoHz = 30.0;
+    static constexpr double kSpectrumHiHz = 12000.0;
 
     // Per-mic stereo-width weights. Shared with the editor (which shows the
     // derived width) so the two can never drift apart.
@@ -515,7 +518,7 @@ private:
 
     void binSpectrum() noexcept
     {
-        const double fLo = 30.0, fHi = 12000.0;
+        const double fLo = kSpectrumLoHz, fHi = kSpectrumHiHz;
         const double binHz = sr / (double) kFftSize;
         for (int k = 0; k < kNumBins; ++k)
         {

@@ -2,10 +2,12 @@
 
 A **grand-piano instrument** plugin (VST3 / AU) built with [JUCE](https://juce.com).
 
-Zanders Piano is the **"Neon Grand"** — a dark, landscape instrument panel with a
-spectrum-gradient accent palette. Play it over MIDI or with the on-screen keyboard,
-blend three mic positions, flip the listening perspective, toggle sustain/mono, switch
-presets, and shape the tone. It loads in Ableton Live or any VST3/AU host.
+Zanders Piano wears the **Zanders Plugins Designs** rack look shared by every Zanders
+plug-in: a brushed-aluminium faceplate (black anodised in dark mode) with engraved
+legends, knurled knobs, black push keys, LEDs and LED meters. Play it over MIDI or with
+the on-screen keybed, blend three mic positions, flip the listening perspective, toggle
+sustain/mono, load and save presets, and shape the tone. It loads in Ableton Live or any
+VST3/AU host.
 
 The sound engine ships a **synthesized piano voice** so every control is audible out of
 the box, and it's built behind a clean sample-source seam: point the plugin at a folder
@@ -18,28 +20,54 @@ see [Sound source](#sound-source).
 |------------------|---------------------------------------------------------------------------|
 | **Mic Close/Main/Room** | Blend three mic positions. More open mics = louder, wider, more reverberant. The blend drives the displayed **stereo width**. |
 | **Sustain**      | Damper pedal. While on, released notes ring out instead of damping. Also responds to **MIDI CC64**. |
-| **Mono**         | Sums the output to mono (and greys the mic knobs / collapses the stereo meter). |
+| **Mono**         | Sums the output to mono (and collapses the stereo-image meter to its centre). |
 | **Perspective**  | **Player** / **Audience** — flips the stereo field (swaps L/R).           |
 | **Reverb**       | Room / space amount.                                                      |
 | **Tone**         | Brightness / EQ tilt. Drives the **WARM / NEUTRAL / BRIGHT** voicing read-out. |
 | **Dynamics**     | Depth of the velocity → level curve.                                      |
 | **Pedal Noise / Key Noise** | Level of the mechanical pedal / key-release noise.             |
-| **Preset**       | Concert Grand / Felt Intimate / Pop Upright / Cinematic — loads a full set of values (smoothed). |
+| **Preset**       | Concert Grand / Felt Intimate / Pop Upright / Cinematic — the host-automatable way to pick one of the four pianos (smoothed). The editor's preset window loads the same four, and your own. |
 
 `Stereo width` and the `OUTPUT` dB meter are **derived / metered**, not stored controls.
 
 ## User interface
 
-The editor is the **"Neon Grand"** panel, recreated pixel-for-pixel from the design with
-native JUCE (`paint()` + a custom `LookAndFeel`) — no WebView. It has the wordmark + preset
-chips, three **270° arc mic knobs**, a **MONO** checkbox, a **stereo-image** meter, an
-**output** meter, a **VIEW** (player/audience) flip, a full-width **SUSTAIN** button, a
-live 40-bar **VOICING** spectrum (driven by an FFT of the output), five gradient sliders,
-and a 3-octave **on-screen keyboard** whose keys glow with each note's live voice level.
+The editor follows the **Zanders Plugins Designs** design system, drawn natively in JUCE
+(no WebView) with the shared module in [`Source/Zanders/`](Source/Zanders/): the theme
+tokens, the faceplate and its parts, the look-and-feel, the theme switch, and the preset
+window and panel. The piano's own code ([`Source/PluginEditor.cpp`](Source/PluginEditor.cpp))
+only lays the parts out. Top to bottom:
+
+- **Header** — the `ZANDERS Piano` wordmark, the **preset window** (`‹ NAME ›`: the arrows
+  step through the library, the name opens the presets panel), the **theme switch**
+  (Auto / Light / Dark, saved once for every Zanders plug-in) and the **sound-source key**
+  (`SAMPLED` / `SYNTH`, see [Sound source](#sound-source)).
+- **Mic blend** — three knurled knobs (Close, Main, Room) over an **LED strip** that names
+  each mic and reads out its level; each mic keeps one LED colour (green, blue, red).
+- **Push keys** — `SUSTAIN` (its lamp also follows a MIDI pedal), `MONO` and `AUDIENCE`
+  (the listening perspective; off is the player's seat).
+- **LED meters** — `VOICING`, a live spectrum of the output (30 Hz to 12 kHz, from an FFT)
+  with the WARM / NEUTRAL / BRIGHT read-out; `STEREO IMAGE`, lit outward from the centre
+  by the mic blend's width; and `OUTPUT`, the level from -42 dB to 0 dB.
+- **Faders** — Reverb, Tone, Dynamics, Pedal Noise and Key Noise, under an engraved divider.
+- **Keybed** — three octaves (C2 to B4). Keys are physical parts, so they don't glow: a
+  held key is drawn pressed in, and the amber lamp above each key shows how loudly its
+  note is sounding.
+
 A 30 Hz timer reads the engine's thread-safe telemetry (output level, per-note amplitudes,
-FFT bins) to drive the meters, voicing bars, and keyboard glow. The two UI fonts (Space
-Grotesk + JetBrains Mono, both OFL) are embedded as `BinaryData` — see [`Fonts/`](Fonts/).
-The window is 900 × 561 and resizes proportionally.
+FFT bins) to drive the meters and key lamps, repainting only what changed. The two faces
+(Barlow Condensed + IBM Plex Mono, both OFL) are embedded as `BinaryData` — see
+[`Fonts/`](Fonts/). The face is 800 × 490 at 1× and scales to 2× as one picture.
+
+### Presets
+
+The presets panel lists **Init** (the default sound) and then every preset A–Z; the four
+pianos the plug-in comes with are tagged FACTORY. Its keys save the sound under a name,
+update or delete the preset in use, import and export `.zanderspiano` files, and show the
+presets folder (`~/Library/Audio/Presets/Zanders/Piano` on macOS, the app-data folder
+elsewhere). A preset holds the mic blend, the five faders, Mono, Perspective and the
+studio chain; it leaves out Sustain, which is the performance rather than the sound. The
+name of the preset in use is saved with the project.
 
 ## How it works
 
@@ -86,7 +114,7 @@ Decoded libraries are shared process-wide: several instances pointed at the same
 budget share one copy rather than each holding its own gigabyte, and the memory is released
 once the last instance drops it.
 
-Click the **GRAND** pill in the header to change the sound source:
+Click the **sound-source key** in the header (`SAMPLED` / `SYNTH`) to change the sound source:
 
 - **Synthesized (built-in)** — the fallback voice; no assets needed.
 - **Load sample folder…** — choose a folder of `.wav` / `.aif` / `.flac` files named by note
@@ -126,7 +154,7 @@ loaded fully into memory.
 
 `Source/StudioChain.h` reproduces the processing rack the user built around this
 plugin in Ableton (`PresetZandersPiano.adg`), so the piano sounds that way out of
-the box. It is on by default and can be switched off from the **GRAND** menu
+the box. It is on by default and can be switched off from the sound-source menu
 (parameter `studioChain`).
 
 The rack was:
@@ -216,7 +244,7 @@ Build products land under `build/ZandersPiano_artefacts/Release/`:
 - **macOS:** `VST3/Zanders Piano.vst3` and `AU/Zanders Piano.component`
 - A **Standalone** app is also built for quick testing without a host.
 
-Run the headless DSP tests with:
+Run the tests (the headless DSP tests, and the editor and presets rendered offscreen) with:
 
 ```sh
 ctest --test-dir build --build-config Release --output-on-failure
@@ -255,8 +283,13 @@ needed.)
 
 ## Design reference
 
-The original design handoff (the "Neon Grand" HTML mock + reference screenshots) lives in
-[`design/`](design/) for provenance. The shipped UI is a native recreation of it.
+The UI follows the **Zanders Plugins Designs** design system (kept in Claude Design; its
+JUCE implementation is [`Source/Zanders/`](Source/Zanders/), shared with the other Zanders
+plug-ins).
+
+The plug-in's first look, the "Neon Grand" HTML mock and its reference screenshots, is
+kept in [`design/`](design/) for provenance. It still documents the controls and how they
+behave, but no longer the look.
 
 ## CI
 

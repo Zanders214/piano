@@ -51,18 +51,25 @@ juce_add_plugin(ZandersPiano
 
 juce_generate_juce_header(ZandersPiano)
 
-# Embed the editor's fonts (Space Grotesk + JetBrains Mono, OFL) as BinaryData.
+# Embed the editor's fonts (Barlow Condensed + IBM Plex Mono, OFL) as BinaryData,
+# as the Zanders Plugins Designs system requires.
 juce_add_binary_data(ZandersPianoData SOURCES
-    Fonts/SpaceGroteskRegular.ttf
-    Fonts/SpaceGroteskSemiBold.ttf
-    Fonts/SpaceGroteskBold.ttf
-    Fonts/JetBrainsMonoRegular.ttf)
+    Fonts/BarlowCondensed-SemiBold.ttf
+    Fonts/BarlowCondensed-Bold.ttf
+    Fonts/IBMPlexMono-Medium.ttf)
 
-target_sources(ZandersPiano PRIVATE
+# The plugin's translation units, shared with the editor tests below so they
+# exercise the same code the host runs. Source/Zanders/ is the rack look every
+# Zanders plug-in shares (Zanders Plugins Designs).
+set(PIANO_APP_SOURCES
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
-    Source/PianoLookAndFeel.cpp
-    Source/SampleLibraryLoader.cpp)
+    Source/SampleLibraryLoader.cpp
+    Source/Zanders/ZandersTheme.cpp
+    Source/Zanders/ZandersLookAndFeel.cpp
+    Source/Zanders/ZandersPresetManager.cpp)
+
+target_sources(ZandersPiano PRIVATE ${PIANO_APP_SOURCES})
 
 target_compile_definitions(ZandersPiano
     PUBLIC
@@ -107,4 +114,33 @@ if(PIANO_BUILD_TESTS)
             juce::juce_recommended_warning_flags)
 
     add_test(NAME PianoEngine COMMAND PianoTests)
+
+    # The real processor and editor, rendered offscreen: the faceplate in both
+    # themes and sizes, the presets (in a temporary folder) and the preset
+    # window. Built from the same translation units as the plugin.
+    juce_add_console_app(PianoEditorTests PRODUCT_NAME "PianoEditorTests")
+    juce_generate_juce_header(PianoEditorTests)
+    target_sources(PianoEditorTests PRIVATE Tests/EditorTests.cpp ${PIANO_APP_SOURCES})
+    target_include_directories(PianoEditorTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+    target_compile_definitions(PianoEditorTests PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_MODAL_LOOPS_PERMITTED=1        # lets the test pump the message loop
+        JucePlugin_Name="Zanders Piano")
+    target_link_libraries(PianoEditorTests PRIVATE
+        ZandersPianoData
+        juce::juce_audio_utils
+        juce::juce_dsp
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+
+    # JUCE's GUI needs an X display on Linux: run inside a virtual one when there is xvfb-run.
+    set(PIANO_GUI_TEST_LAUNCHER "")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        find_program(XVFB_RUN xvfb-run)
+        if(XVFB_RUN)
+            set(PIANO_GUI_TEST_LAUNCHER ${XVFB_RUN} -a)
+        endif()
+    endif()
+    add_test(NAME PianoEditor COMMAND ${PIANO_GUI_TEST_LAUNCHER} $<TARGET_FILE:PianoEditorTests>)
 endif()

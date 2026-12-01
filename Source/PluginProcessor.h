@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PianoEngine.h"
 #include "SampleLibrary.h"
+#include "Zanders/ZandersPresetManager.h"
 #include <memory>
 #include <vector>
 
@@ -12,6 +13,11 @@
     Host wrapper around PianoEngine. Owns the parameter tree (APVTS), routes MIDI
     (host + on-screen keyboard) and parameters into the engine each block, and
     manages the optional user sample library. The DSP lives in PianoEngine.h.
+
+    Presets (Zanders::PresetManager) are .zanderspiano files holding the sound:
+    the mic blend, the five faders, Mono, Perspective and the studio chain. They
+    leave out Sustain, which is the performance rather than the sound. The four
+    pianos the plug-in comes with are its factory presets.
 */
 class ZandersPianoAudioProcessor : public juce::AudioProcessor,
                                    private juce::AudioProcessorValueTreeState::Listener,
@@ -82,6 +88,12 @@ public:
     /** One-line description of the loaded library for the UI (layers, RAM). */
     juce::String getSampleSourceDetail() const;
 
+    /** The presets: the factory ones, the user's, and the one in use. */
+    Zanders::PresetManager& getPresets() noexcept { return presets; }
+
+    /** What the piano's presets are: the file type, what they leave out, the factory set. */
+    static Zanders::PresetManager::Config presetConfig();
+
     static constexpr int kNumPresets = 4;
 
 private:
@@ -91,6 +103,7 @@ private:
     void applyPreset (int index);
 
     PianoEngine engine;
+    Zanders::PresetManager presets { apvts, presetConfig() };
 
     std::atomic<float>* reverbParam   = nullptr;
     std::atomic<float>* toneParam     = nullptr;
