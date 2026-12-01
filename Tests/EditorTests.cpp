@@ -225,6 +225,16 @@ void restoreState (ZandersPianoAudioProcessor& p, const juce::XmlElement& xml)
     p.setStateInformation (data.getData(), (int) data.getSize());
 }
 
+/** Whether a saved state leaves the choice of sound source open: it doesn't
+    record the built-in voice, and never an empty folder. Where a sample library
+    is installed, the start-up load may already have finished, and that folder
+    is then recorded; that is not a choice of the synth either. */
+bool leavesSourceOpen (const juce::XmlElement& state)
+{
+    return ! state.hasAttribute ("soundSource")
+        && (! state.hasAttribute ("sampleFolder") || state.getStringAttribute ("sampleFolder").isNotEmpty());
+}
+
 void testSavedSoundSource (const juce::File& root)
 {
     std::printf ("The sound source in a saved state:\n");
@@ -233,8 +243,8 @@ void testSavedSoundSource (const juce::File& root)
     {
         ZandersPianoAudioProcessor fresh;
         const auto state = savedState (fresh);
-        check (state != nullptr && ! state->hasAttribute ("sampleFolder") && ! state->hasAttribute ("soundSource"),
-               "a new instance, with nothing chosen yet, records no choice");
+        check (state != nullptr && leavesSourceOpen (*state),
+               "a new instance, with nothing chosen yet, records no choice of the built-in voice");
     }
 
     std::unique_ptr<juce::XmlElement> synthState, folderState;
@@ -274,9 +284,7 @@ void testSavedSoundSource (const juce::File& root)
         old->setAttribute ("sampleFolder", "");
         restoreState (p, *old);
         const auto state = savedState (p);
-        // (Where a library is installed it may already have loaded, and is then recorded.)
-        check (! state->hasAttribute ("soundSource")
-                 && (! state->hasAttribute ("sampleFolder") || state->getStringAttribute ("sampleFolder").isNotEmpty()),
+        check (leavesSourceOpen (*state),
                "an old state's empty folder leaves the choice open, so the installed library can load");
     }
 }
