@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796214481750,
+  "lastUpdate": 1796217619909,
   "repoUrl": "https://github.com/ZandersAudio/piano",
   "entries": {
     "Zanders Piano DSP": [
@@ -38,6 +38,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "processBlock (sampled)",
             "value": 75820.761,
+            "unit": "ns/block"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "152227414+Zanders214@users.noreply.github.com",
+            "name": "Dennis Zanders",
+            "username": "Zanders214"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "60fa3aba2931b81aebf18d95d39cbc490b86c56b",
+          "message": "Merge pull request #7 from ZandersAudio/dev\n\nRelease 0.1.0: sampled grand piano, macOS installer and CI",
+          "timestamp": "2026-12-02T14:14:57+01:00",
+          "tree_id": "4633bce76dee142cbf9875f66ea1c416a4d85fd3",
+          "url": "https://github.com/ZandersAudio/piano/commit/60fa3aba2931b81aebf18d95d39cbc490b86c56b"
+        },
+        "date": 1796217619409,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "processBlock",
+            "value": 102487.645,
+            "unit": "ns/block"
+          },
+          {
+            "name": "DSP load @48k/512",
+            "value": 0.961,
+            "unit": "%"
+          },
+          {
+            "name": "processBlock (sampled)",
+            "value": 74760.012,
             "unit": "ns/block"
           }
         ]
