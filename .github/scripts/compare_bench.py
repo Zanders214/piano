@@ -16,10 +16,20 @@ import sys
 TIMED = ("processBlock", "processBlock (sampled)")   # ns/block; the % load is derived from the first
 
 
+def result_file(path):
+    """The benchmark results are written by the workflow into its working
+    directory; refuse to read anything that resolves outside it."""
+    root = os.path.realpath(os.getcwd())
+    resolved = os.path.realpath(os.path.join(root, path))
+    if os.path.commonpath([root, resolved]) != root or not resolved.endswith(".json"):
+        raise SystemExit(f"error: {path!r} is not a .json file in the working directory")
+    return resolved
+
+
 def fastest(paths):
     best = {}
     for path in paths:
-        with open(path, encoding="utf-8") as f:
+        with open(result_file(path), encoding="utf-8") as f:
             for entry in json.load(f):
                 if entry["name"] in TIMED:
                     best[entry["name"]] = min(best.get(entry["name"], float("inf")), float(entry["value"]))

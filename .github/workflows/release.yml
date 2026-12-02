@@ -96,7 +96,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p salamander
-          curl -fL --retry 3 \
+          curl --proto =https --proto-redir =https -fL --retry 3 \
             "https://codeload.github.com/${SALAMANDER_REPO}/tar.gz/${SALAMANDER_SHA}" \
             | tar -xz -C salamander --strip-components=2 '*/Samples/*.flac'
           ls salamander | wc -l

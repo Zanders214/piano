@@ -76,19 +76,19 @@ jobs:
 
           case "${{ runner.os }}" in
             Linux)
-              curl -L -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip
+              curl --proto =https --proto-redir =https -fL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip
               unzip -o pluginval.zip
               # The Linux runner is headless; run under a virtual display so the
               # editor-related pluginval tests can open a window.
               xvfb-run -a ./pluginval --strictness-level 5 --validate "$VST3"
               ;;
             macOS)
-              curl -L -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+              curl --proto =https --proto-redir =https -fL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
               unzip -o pluginval.zip
               ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate "$VST3"
               ;;
             Windows)
-              curl -L -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+              curl --proto =https --proto-redir =https -fL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
               unzip -o pluginval.zip
               ./pluginval.exe --strictness-level 5 --validate "$VST3"
               ;;
