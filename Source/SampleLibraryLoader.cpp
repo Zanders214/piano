@@ -232,29 +232,55 @@ std::unique_ptr<SampleLibrary> SampleLibrary::loadFromFolder (const juce::File& 
 }
 
 
+namespace
+{
+    // <base>/Zanders Audio/Zanders Piano. On macOS JUCE's application-data
+    // directories are ~/Library and /Library, not their "Application Support"
+    // sub-folders, so that segment is added by hand there.
+    juce::File zandersPianoFolderUnder (juce::File::SpecialLocationType base)
+    {
+        auto root = juce::File::getSpecialLocation (base);
+
+       #if JUCE_MAC
+        root = root.getChildFile ("Application Support");
+       #endif
+
+        return root.getChildFile ("Zanders Audio").getChildFile ("Zanders Piano");
+    }
+
+    // The library inside one Samples folder: "Salamander" if present, otherwise
+    // the first sub-folder that actually holds audio.
+    juce::File libraryIn (const juce::File& samples)
+    {
+        const auto preferred = samples.getChildFile ("Salamander");
+        if (preferred.isDirectory()) return preferred;
+
+        for (const auto& d : samples.findChildFiles (juce::File::findDirectories, false))
+            if (d.findChildFiles (juce::File::findFiles, false, "*.wav;*.aif;*.aiff;*.flac").size() > 0)
+                return d;
+
+        return {};
+    }
+}
+
 juce::File SampleLibrary::supportFolder()
 {
-    auto root = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+    return zandersPianoFolderUnder (juce::File::userApplicationDataDirectory);
+}
 
-   #if JUCE_MAC
-    // ~/Library -> ~/Library/Application Support
-    root = root.getChildFile ("Application Support");
-   #endif
-
-    return root.getChildFile ("Zanders Audio").getChildFile ("Zanders Piano");
+juce::File SampleLibrary::systemSupportFolder()
+{
+    return zandersPianoFolderUnder (juce::File::commonApplicationDataDirectory);
 }
 
 juce::File SampleLibrary::defaultFolder()
 {
-    const auto samples = supportFolder().getChildFile ("Samples");
-
-    const auto preferred = samples.getChildFile ("Salamander");
-    if (preferred.isDirectory()) return preferred;
-
-    // Otherwise the first sub-folder that actually holds audio.
-    for (const auto& d : samples.findChildFiles (juce::File::findDirectories, false))
-        if (d.findChildFiles (juce::File::findFiles, false, "*.wav;*.aif;*.aiff;*.flac").size() > 0)
-            return d;
+    // The user's own library wins; the installer's system-wide copy is the fallback.
+    for (const auto& support : { supportFolder(), systemSupportFolder() })
+    {
+        const auto lib = libraryIn (support.getChildFile ("Samples"));
+        if (lib.isDirectory()) return lib;
+    }
 
     return {};
 }

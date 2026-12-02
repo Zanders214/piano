@@ -204,14 +204,20 @@ public:
     static std::shared_ptr<SampleLibrary> loadShared (const juce::File& folder, int maxLayers);
 
     /** The library installed alongside the plugin, if any — loaded automatically
-        so a fresh instance is a real piano rather than the fallback synth.
-        Returns a non-existent File when nothing is installed. */
+        so a fresh instance is a real piano rather than the fallback synth. The
+        user's Samples folder is searched first, then the system-wide one the
+        installer fills. Returns a non-existent File when nothing is installed. */
     static juce::File defaultFolder();
 
-    /** Root of the plugin's own support folder. On macOS JUCE's
-        userApplicationDataDirectory is ~/Library, not ~/Library/Application
-        Support, so the extra segment has to be added by hand there. */
+    /** Root of the plugin's own per-user support folder:
+        ~/Library/Application Support/Zanders Audio/Zanders Piano on macOS,
+        %APPDATA%/Zanders Audio/Zanders Piano on Windows. */
     static juce::File supportFolder();
+
+    /** The machine-wide support folder the installer writes the samples to:
+        /Library/Application Support/Zanders Audio/Zanders Piano on macOS,
+        %PROGRAMDATA%/Zanders Audio/Zanders Piano on Windows. */
+    static juce::File systemSupportFolder();
 
 private:
     static constexpr int   kVelBands = 32;   // velocity resolution of the lookup table
