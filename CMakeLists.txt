@@ -1,5 +1,14 @@
 cmake_minimum_required(VERSION 3.22)
 
+# The oldest macOS the plug-ins run on. Left unset, the toolchain targets the
+# SDK's own version (macOS 26 with Xcode 26), and the binaries refuse to load on
+# anything older. 10.13 is the oldest target current Xcode still supports. It
+# has to be set before project(), and an empty value cached by an earlier
+# configure is replaced too.
+if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum macOS version" FORCE)
+endif()
+
 project(ZandersPiano VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)

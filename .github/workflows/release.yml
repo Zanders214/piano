@@ -106,6 +106,7 @@ jobs:
         shell: bash
         env:
           BUILD_NUMBER: ${{ github.run_number }}
+          REQUIRE_UNIVERSAL: "1"
         run: |
           set -euo pipefail
           VERSION="$(sed -nE 's/^project\(ZandersPiano VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)"

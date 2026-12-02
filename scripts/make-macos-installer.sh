@@ -31,6 +31,10 @@
 #   INSTALLER_IDENTITY    "Developer ID Installer: ..." to sign the .pkg with
 #   NOTARY_PROFILE        notarytool keychain profile; when set (with both
 #                         identities) the .pkg is notarised and stapled
+#   REQUIRE_UNIVERSAL     1 to fail unless every binary has both arm64 and x86_64
+#
+# The installer admits only the Macs every packaged binary can run on: its
+# architectures and minimum macOS are read from the binaries, not assumed.
 
 set -euo pipefail
 
@@ -53,9 +57,51 @@ OUT="${2:-$REPO/dist/ZandersPiano-${VERSION}-macOS.pkg}"
 VST3="$ARTEFACTS/VST3/Zanders Piano.vst3"
 AU="$ARTEFACTS/AU/Zanders Piano.component"
 APP="$ARTEFACTS/Standalone/Zanders Piano.app"
+BINARIES=()
 for b in "$VST3" "$AU" "$APP"; do
     test -d "$b" || { echo "Missing build product: $b (build the plugin first)" >&2; exit 1; }
+    exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$b/Contents/Info.plist")"
+    BINARIES+=("$b/Contents/MacOS/$exe")
 done
+
+# Architectures every binary has. A native-only local build gives a package
+# for that architecture only, not one that also admits Macs it can't run on.
+ARCHS=""
+for arch in arm64 x86_64; do
+    in_all=1
+    for bin in "${BINARIES[@]}"; do
+        lipo -archs "$bin" | tr ' ' '\n' | grep -qx "$arch" || in_all=0
+    done
+    [ "$in_all" -eq 1 ] && ARCHS="${ARCHS:+$ARCHS,}$arch"
+done
+test -n "$ARCHS" || { echo "The binaries share no architecture" >&2; exit 1; }
+if [ "${REQUIRE_UNIVERSAL:-0}" = "1" ] && [ "$ARCHS" != "arm64,x86_64" ]; then
+    echo "REQUIRE_UNIVERSAL is set but the binaries only cover: $ARCHS" >&2
+    exit 1
+fi
+
+# The oldest macOS the package can run on. Per architecture, that is the
+# newest minimum among the binaries' slices for it (from LC_BUILD_VERSION's
+# minos or, for targets before 10.14, LC_VERSION_MIN_MACOSX); the installer
+# takes the lowest of those. An arm64 slice says 11.0 even when built for
+# 10.13, but every Apple Silicon Mac runs 11 or later, so Intel Macs back to
+# the x86_64 slices' minimum are still admitted.
+min_macos_for_arch() {
+    local arch="$1" bin
+    for bin in "${BINARIES[@]}"; do
+        otool -arch "$arch" -l "$bin" | awk '
+            $1 == "cmd" { cmd = $2 }
+            cmd == "LC_BUILD_VERSION"      && $1 == "minos"   { print $2 }
+            cmd == "LC_VERSION_MIN_MACOSX" && $1 == "version" { print $2 }'
+    done | sort -t. -k1,1n -k2,2n -k3,3n | tail -1
+}
+MIN_MACOS="$(
+    IFS=,
+    for arch in $ARCHS; do min_macos_for_arch "$arch"; done \
+        | sort -t. -k1,1n -k2,2n -k3,3n | head -1
+)"
+test -n "$MIN_MACOS" || { echo "Could not read the minimum macOS from the binaries" >&2; exit 1; }
+echo "==> Binaries: ${ARCHS}, macOS ${MIN_MACOS} or later"
 
 # Salamander: 30 root notes x 16 velocity layers.
 NOTE_RE='^[A-G]#?[0-9]v[0-9]+\.flac$'
@@ -137,10 +183,10 @@ cat > "$WORK/distribution.xml" <<EOF
     <title>Zanders Piano</title>
     <welcome file="welcome.html" mime-type="text/html"/>
     <license file="license.txt" mime-type="text/plain"/>
-    <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+    <options customize="never" require-scripts="false" hostArchitectures="${ARCHS}"/>
     <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
     <volume-check>
-        <allowed-os-versions><os-version min="10.13"/></allowed-os-versions>
+        <allowed-os-versions><os-version min="${MIN_MACOS}"/></allowed-os-versions>
     </volume-check>
     <choices-outline>
         <line choice="default"/>
