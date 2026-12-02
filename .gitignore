@@ -3,6 +3,12 @@ build*/
 cmake-build-*/
 out/
 
+# Coverage report generated in CI (gcovr --sonarqube)
+coverage.xml
+
+# Benchmark output (perf_bench)
+bench_result.json
+
 # IDE / editor
 .vscode/
 .idea/
@@ -14,3 +20,6 @@ out/
 
 # Vendored JUCE (if pulled locally outside FetchContent)
 JUCE/
+
+# Installer output
+dist/

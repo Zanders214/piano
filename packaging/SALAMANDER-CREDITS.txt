@@ -1,0 +1,30 @@
+Zanders Piano - sample library credits
+======================================
+
+The sampled piano installed with Zanders Piano is the
+
+    Salamander Grand Piano v3
+    by Alexander Holm
+    Yamaha C5, recorded at 48 kHz / 24-bit,
+    30 root notes in minor thirds x 16 velocity layers.
+
+Original release:  https://archive.org/details/SalamanderGrandPianoV3
+FLAC edition used: https://github.com/sfzinstruments/SalamanderGrandPiano
+                   (FLAC conversion and SFZ mapping by kinwie)
+
+The samples are licensed under the Creative Commons Attribution 3.0
+Unported licence (CC BY 3.0):
+
+    https://creativecommons.org/licenses/by/3.0/
+
+Only the note samples are included; the release and string-resonance
+samples of the original library are not, and the files are otherwise
+unmodified.
+
+They are installed to:
+
+    /Library/Application Support/Zanders Audio/Zanders Piano/Samples/Salamander
+
+Zanders Piano loads them automatically. A library of your own in
+~/Library/Application Support/Zanders Audio/Zanders Piano/Samples
+takes precedence over this one.

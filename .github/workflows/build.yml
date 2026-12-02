@@ -1,10 +1,19 @@
 name: Build
 
 on:
+  # Only what lands on the integration branches is built. Pull requests are
+  # covered by the SonarQube workflow, which compiles on Linux and runs every
+  # unit test; run this one by hand (Actions > Build > Run workflow) for a PR
+  # that needs a Windows build before it merges.
   push:
-    branches: ["**"]
-  pull_request:
+    branches: [dev, main]
   workflow_dispatch:
+
+# A newer commit on the same branch/PR cancels an in-flight build for that ref,
+# so two builds never race for the same thing.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -14,12 +23,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Linux
-            os: ubuntu-latest
+          # Windows-only to conserve private-repo Actions minutes (macOS bills at
+          # 10x and Linux at 1x per minute). Cross-platform compile + the DSP unit
+          # tests are still covered on Linux by the SonarQube workflow, which
+          # builds and runs ctest there. Re-add Linux/macOS legs here if the repo
+          # goes public (unlimited free Actions) or the minute budget grows.
           - name: Windows
             os: windows-latest
-          - name: macOS
-            os: macos-latest
 
     steps:
       - name: Checkout
@@ -66,19 +76,19 @@ jobs:
 
           case "${{ runner.os }}" in
             Linux)
-              curl -L -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip
+              curl --proto =https --proto-redir =https -fL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip
               unzip -o pluginval.zip
               # The Linux runner is headless; run under a virtual display so the
               # editor-related pluginval tests can open a window.
               xvfb-run -a ./pluginval --strictness-level 5 --validate "$VST3"
               ;;
             macOS)
-              curl -L -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+              curl --proto =https --proto-redir =https -fL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
               unzip -o pluginval.zip
               ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate "$VST3"
               ;;
             Windows)
-              curl -L -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+              curl --proto =https --proto-redir =https -fL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
               unzip -o pluginval.zip
               ./pluginval.exe --strictness-level 5 --validate "$VST3"
               ;;
