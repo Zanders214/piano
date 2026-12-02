@@ -1,18 +1,18 @@
 name: Build
 
 on:
-  # Only the long-lived branches build on push. Without this restriction, pushing
-  # a feature branch and opening its pull request both fire, building the same
-  # commit twice over (three OS jobs each time).
+  # Only what lands on the integration branches is built. Pull requests are
+  # covered by the SonarQube workflow, which compiles on Linux and runs every
+  # unit test; run this one by hand (Actions > Build > Run workflow) for a PR
+  # that needs a Windows build before it merges.
   push:
-    branches: [main, dev]
-  pull_request:
+    branches: [dev, main]
   workflow_dispatch:
 
-# Pushing again to a branch supersedes whatever is still running for it, so a
-# quick follow-up commit doesn't leave a stale build burning runner minutes.
+# A newer commit on the same branch/PR cancels an in-flight build for that ref,
+# so two builds never race for the same thing.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -23,12 +23,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Linux
-            os: ubuntu-latest
+          # Windows-only to conserve private-repo Actions minutes (macOS bills at
+          # 10x and Linux at 1x per minute). Cross-platform compile + the DSP unit
+          # tests are still covered on Linux by the SonarQube workflow, which
+          # builds and runs ctest there. Re-add Linux/macOS legs here if the repo
+          # goes public (unlimited free Actions) or the minute budget grows.
           - name: Windows
             os: windows-latest
-          - name: macOS
-            os: macos-latest
 
     steps:
       - name: Checkout
@@ -60,11 +61,8 @@ jobs:
           fi
           cmake -B build -DCMAKE_BUILD_TYPE=Release $EXTRA
 
-      # A bare --parallel means "no limit" to make, which starts every compile at
-      # once: with three targets each building JUCE's modules, that ran the Linux
-      # runner out of memory. Four jobs matches the runners' cores.
       - name: Build
-        run: cmake --build build --config Release --parallel 4
+        run: cmake --build build --config Release --parallel
 
       - name: Run unit tests
         run: ctest --test-dir build --build-config Release --output-on-failure
