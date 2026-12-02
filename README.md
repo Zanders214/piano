@@ -304,8 +304,13 @@ The script takes any folder holding Salamander's note files (CI uses the pinned
 `dist/ZandersPiano-<version>-macOS.pkg`. It signs the bundles ad-hoc unless
 `CODESIGN_IDENTITY` names a Developer ID Application certificate; with
 `INSTALLER_IDENTITY` (Developer ID Installer) and `NOTARY_PROFILE` set too, it signs and
-notarises the package as well. Until it is notarised, macOS warns about a downloaded
-package: right-click it and choose **Open**.
+notarises the package as well. Until it is notarised, macOS blocks a downloaded
+package. From macOS Sequoia on, right-click → **Open** no longer gets past that: open the
+package once, then go to **System Settings → Privacy & Security**, click **Open Anyway**
+next to the message about Zanders Piano, and confirm (see
+[Apple's guide](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)).
+The installer only accepts the Macs its binaries run on: their architectures and
+minimum macOS are read from the build (macOS 10.13 or later, set in `CMakeLists.txt`).
 
 ## Installing in Ableton (Windows)
 

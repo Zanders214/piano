@@ -186,7 +186,7 @@ jobs:
             printf -- '- **macOS:** Run `ZandersPiano-%s-macOS.pkg`. It installs the VST3 and AU plug-ins and the standalone app for every user, plus the Salamander Grand Piano samples, so the piano plays sampled from the first note.\n' "$VERSION"
             printf -- '- **Windows:** `ZandersPiano-Windows-x64.zip` (VST3 + standalone; samples not included)\n'
             printf -- '- **Linux:** `ZandersPiano-Linux-x64.tar.gz` (VST3 + standalone; samples not included)\n\n'
-            printf 'The macOS build is not notarised yet: if macOS blocks it, right-click the package and choose **Open**.\n\n'
+            printf 'The macOS installer is not notarised yet, so macOS blocks it at first. Open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway** ([Apple'"'"'s guide](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)). Requires macOS 10.13 or later.\n\n'
             printf '### Credits\n\n'
             printf 'Samples: *Salamander Grand Piano v3* by Alexander Holm, licensed [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). FLAC edition from [sfzinstruments/SalamanderGrandPiano](https://github.com/sfzinstruments/SalamanderGrandPiano).\n'
           } > RELEASE_NOTES.md
