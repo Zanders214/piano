@@ -101,12 +101,15 @@ block through `std::atomic` and read lock-free by the editor.
 
 If a library is installed at
 
-    ~/Library/Application Support/Zanders Audio/Zanders Piano/Samples/<name>     (macOS)
-    %APPDATA%/Zanders Audio/Zanders Piano/Samples/<name>                          (Windows)
+    ~/Library/Application Support/Zanders Audio/Zanders Piano/Samples/<name>     (macOS, your own)
+    /Library/Application Support/Zanders Audio/Zanders Piano/Samples/<name>      (macOS, the installer's)
+    %APPDATA%/Zanders Audio/Zanders Piano/Samples/<name>                          (Windows, your own)
+    %PROGRAMDATA%/Zanders Audio/Zanders Piano/Samples/<name>                      (Windows, system-wide)
 
 a fresh plugin instance loads it automatically (a folder named `Salamander` is preferred,
 otherwise the first sub-folder containing audio), so a new track is a real piano rather than
-the fallback synth. Decoding runs on a background thread — the instance reports
+the fallback synth. Your own folder is searched first, so a library you put there wins over
+the one the [macOS installer](#installing-on-macos) ships. Decoding runs on a background thread — the instance reports
 `Synthesized` for the couple of seconds it takes. A saved session always wins over the
 auto-load, so choosing **Synthesized** sticks.
 
@@ -275,6 +278,40 @@ sudo apt install libasound2-dev libfreetype-dev libfontconfig1-dev \
 (webkit and curl are intentionally disabled in `CMakeLists.txt`, so those packages are not
 needed.)
 
+## Installing on macOS
+
+The **macOS installer** (`ZandersPiano-<version>-macOS.pkg`) installs, for every user:
+
+- the **VST3** in `/Library/Audio/Plug-Ins/VST3` and the **AU** in `/Library/Audio/Plug-Ins/Components`,
+- the **standalone app** in `/Applications`,
+- the **Salamander Grand Piano** note samples (480 files, about 700 MB) in
+  `/Library/Application Support/Zanders Audio/Zanders Piano/Samples/Salamander`, with their
+  credits, so the piano plays sampled from the first note.
+
+Restart Ableton (or **Settings → Plug-Ins → Rescan**) afterwards. If you also have copies in
+`~/Library/Audio/Plug-Ins`, remove them so the host doesn't list the plug-in twice.
+
+Every merge of `dev` into `main` publishes a GitHub release with the installer
+(`.github/workflows/release.yml`); it can also be built by hand from the Actions tab, or
+locally after a Release build:
+
+```sh
+scripts/make-macos-installer.sh ~/Library/Application\ Support/Zanders\ Audio/Zanders\ Piano/Samples/Salamander
+```
+
+The script takes any folder holding Salamander's note files (CI uses the pinned
+[FLAC edition](https://github.com/sfzinstruments/SalamanderGrandPiano)) and writes
+`dist/ZandersPiano-<version>-macOS.pkg`. It signs the bundles ad-hoc unless
+`CODESIGN_IDENTITY` names a Developer ID Application certificate; with
+`INSTALLER_IDENTITY` (Developer ID Installer) and `NOTARY_PROFILE` set too, it signs and
+notarises the package as well. Until it is notarised, macOS blocks a downloaded
+package. From macOS Sequoia on, right-click → **Open** no longer gets past that: open the
+package once, then go to **System Settings → Privacy & Security**, click **Open Anyway**
+next to the message about Zanders Piano, and confirm (see
+[Apple's guide](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)).
+The installer only accepts the Macs its binaries run on: their architectures and
+minimum macOS are read from the build (macOS 10.13 or later, set in `CMakeLists.txt`).
+
 ## Installing in Ableton (Windows)
 
 1. Copy `Zanders Piano.vst3` into your VST3 folder, e.g. `C:\Program Files\Common Files\VST3`.
@@ -296,3 +333,7 @@ behave, but no longer the look.
 `.github/workflows/build.yml` builds Windows VST3, macOS VST3 + AU, and Linux VST3 on every
 push, runs the unit tests, validates each build with **pluginval**, and uploads the binaries
 as downloadable artifacts — so you can grab a macOS build without owning a Mac.
+
+`.github/workflows/release.yml` runs when `dev` is merged into `main`: it builds the macOS
+installer (with the samples), a Windows zip and a Linux tarball (plug-in and standalone,
+no samples), and publishes them as a GitHub release.

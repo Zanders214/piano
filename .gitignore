@@ -14,3 +14,6 @@ out/
 
 # Vendored JUCE (if pulled locally outside FetchContent)
 JUCE/
+
+# Installer output
+dist/

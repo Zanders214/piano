@@ -232,31 +232,70 @@ std::unique_ptr<SampleLibrary> SampleLibrary::loadFromFolder (const juce::File& 
 }
 
 
+namespace
+{
+    // <base>/Zanders Audio/Zanders Piano. On macOS JUCE's application-data
+    // directories are ~/Library and /Library, not their "Application Support"
+    // sub-folders, so that segment is added by hand there.
+    juce::File zandersPianoFolderUnder (juce::File::SpecialLocationType base)
+    {
+        auto root = juce::File::getSpecialLocation (base);
+
+       #if JUCE_MAC
+        root = root.getChildFile ("Application Support");
+       #endif
+
+        return root.getChildFile ("Zanders Audio").getChildFile ("Zanders Piano");
+    }
+
+    bool holdsAudio (const juce::File& dir)
+    {
+        return dir.isDirectory()
+            && dir.getNumberOfChildFiles (juce::File::findFiles, "*.wav;*.aif;*.aiff;*.flac;*.ogg") > 0;
+    }
+
+    // The library inside one Samples folder: "Salamander" if it holds audio,
+    // otherwise the first sub-folder that does. A folder without audio never
+    // counts, so an empty one can't hide a real library further down the list.
+    juce::File libraryIn (const juce::File& samples)
+    {
+        const auto preferred = samples.getChildFile ("Salamander");
+        if (holdsAudio (preferred)) return preferred;
+
+        for (const auto& d : samples.findChildFiles (juce::File::findDirectories, false))
+            if (holdsAudio (d))
+                return d;
+
+        return {};
+    }
+}
+
 juce::File SampleLibrary::supportFolder()
 {
-    auto root = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+    return zandersPianoFolderUnder (juce::File::userApplicationDataDirectory);
+}
 
-   #if JUCE_MAC
-    // ~/Library -> ~/Library/Application Support
-    root = root.getChildFile ("Application Support");
-   #endif
+juce::File SampleLibrary::systemSupportFolder()
+{
+    return zandersPianoFolderUnder (juce::File::commonApplicationDataDirectory);
+}
 
-    return root.getChildFile ("Zanders Audio").getChildFile ("Zanders Piano");
+juce::File SampleLibrary::findLibrary (const juce::Array<juce::File>& samplesFolders)
+{
+    for (const auto& samples : samplesFolders)
+    {
+        const auto lib = libraryIn (samples);
+        if (lib.isDirectory()) return lib;
+    }
+
+    return {};
 }
 
 juce::File SampleLibrary::defaultFolder()
 {
-    const auto samples = supportFolder().getChildFile ("Samples");
-
-    const auto preferred = samples.getChildFile ("Salamander");
-    if (preferred.isDirectory()) return preferred;
-
-    // Otherwise the first sub-folder that actually holds audio.
-    for (const auto& d : samples.findChildFiles (juce::File::findDirectories, false))
-        if (d.findChildFiles (juce::File::findFiles, false, "*.wav;*.aif;*.aiff;*.flac").size() > 0)
-            return d;
-
-    return {};
+    // The user's own library wins; the installer's system-wide copy is the fallback.
+    return findLibrary ({ supportFolder().getChildFile ("Samples"),
+                          systemSupportFolder().getChildFile ("Samples") });
 }
 
 std::shared_ptr<SampleLibrary> SampleLibrary::loadShared (const juce::File& folder, int maxLayers)
