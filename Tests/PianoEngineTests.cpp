@@ -439,6 +439,47 @@ void testSampleLibraryLayers()
     plain.deleteRecursively();
 }
 
+// ---- Which installed library a fresh instance loads. ----------------------
+// The user's Samples folder is searched before the installer's system-wide one.
+// An empty user folder (a cancelled copy, a library moved away) used to win
+// anyway, leaving the piano on the synth with 480 samples installed.
+void testDefaultLibrarySearch()
+{
+    std::printf ("Default library search:\n");
+
+    auto root = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                    .getChildFile ("ZandersPianoTestSearch");
+    root.deleteRecursively();
+    const auto user   = root.getChildFile ("user/Samples");
+    const auto system = root.getChildFile ("system/Samples");
+
+    const auto systemLib = system.getChildFile ("Salamander");
+    systemLib.createDirectory();
+    writeTestWav (systemLib.getChildFile ("C4v1.wav"), 100, 1, 0.1f, 261.6f, 48000.0);
+
+    check (SampleLibrary::findLibrary ({ user, system }) == systemLib,
+           "no user folder: the system library is found");
+
+    user.getChildFile ("Salamander").createDirectory();
+    check (SampleLibrary::findLibrary ({ user, system }) == systemLib,
+           "an empty user Salamander folder doesn't hide the system library");
+
+    const auto userOther = user.getChildFile ("MyPiano");
+    userOther.createDirectory();
+    writeTestWav (userOther.getChildFile ("C4.wav"), 100, 1, 0.1f, 261.6f, 48000.0);
+    check (SampleLibrary::findLibrary ({ user, system }) == userOther,
+           "a user library with audio wins over the system one");
+
+    writeTestWav (user.getChildFile ("Salamander/C4v1.wav"), 100, 1, 0.1f, 261.6f, 48000.0);
+    check (SampleLibrary::findLibrary ({ user, system }) == user.getChildFile ("Salamander"),
+           "a populated user Salamander folder is preferred");
+
+    check (! SampleLibrary::findLibrary ({ root.getChildFile ("none") }).exists(),
+           "nothing installed: no library");
+
+    root.deleteRecursively();
+}
+
 // ---- Swapping the sample source under sounding voices. -------------------
 // Selecting the synth publishes a null source, and switching libraries makes
 // every voice's region index meaningless. Both used to be read straight from
@@ -615,6 +656,7 @@ int main()
     testSpectrumPublish();
     testFullCycleBounded();
     testSampleLibraryLayers();
+    testDefaultLibrarySearch();
     testSampleSourceSwapSafety();
     testConcurrentLoadCoalescing();
     testStudioChainReenabledClean();

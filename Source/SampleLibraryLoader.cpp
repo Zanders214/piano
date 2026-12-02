@@ -248,15 +248,22 @@ namespace
         return root.getChildFile ("Zanders Audio").getChildFile ("Zanders Piano");
     }
 
-    // The library inside one Samples folder: "Salamander" if present, otherwise
-    // the first sub-folder that actually holds audio.
+    bool holdsAudio (const juce::File& dir)
+    {
+        return dir.isDirectory()
+            && dir.getNumberOfChildFiles (juce::File::findFiles, "*.wav;*.aif;*.aiff;*.flac;*.ogg") > 0;
+    }
+
+    // The library inside one Samples folder: "Salamander" if it holds audio,
+    // otherwise the first sub-folder that does. A folder without audio never
+    // counts, so an empty one can't hide a real library further down the list.
     juce::File libraryIn (const juce::File& samples)
     {
         const auto preferred = samples.getChildFile ("Salamander");
-        if (preferred.isDirectory()) return preferred;
+        if (holdsAudio (preferred)) return preferred;
 
         for (const auto& d : samples.findChildFiles (juce::File::findDirectories, false))
-            if (d.findChildFiles (juce::File::findFiles, false, "*.wav;*.aif;*.aiff;*.flac").size() > 0)
+            if (holdsAudio (d))
                 return d;
 
         return {};
@@ -273,16 +280,22 @@ juce::File SampleLibrary::systemSupportFolder()
     return zandersPianoFolderUnder (juce::File::commonApplicationDataDirectory);
 }
 
-juce::File SampleLibrary::defaultFolder()
+juce::File SampleLibrary::findLibrary (const juce::Array<juce::File>& samplesFolders)
 {
-    // The user's own library wins; the installer's system-wide copy is the fallback.
-    for (const auto& support : { supportFolder(), systemSupportFolder() })
+    for (const auto& samples : samplesFolders)
     {
-        const auto lib = libraryIn (support.getChildFile ("Samples"));
+        const auto lib = libraryIn (samples);
         if (lib.isDirectory()) return lib;
     }
 
     return {};
+}
+
+juce::File SampleLibrary::defaultFolder()
+{
+    // The user's own library wins; the installer's system-wide copy is the fallback.
+    return findLibrary ({ supportFolder().getChildFile ("Samples"),
+                          systemSupportFolder().getChildFile ("Samples") });
 }
 
 std::shared_ptr<SampleLibrary> SampleLibrary::loadShared (const juce::File& folder, int maxLayers)

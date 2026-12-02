@@ -209,6 +209,12 @@ public:
         installer fills. Returns a non-existent File when nothing is installed. */
     static juce::File defaultFolder();
 
+    /** The library defaultFolder() would pick from these Samples folders, searched
+        in order: in each, a "Salamander" sub-folder, otherwise the first sub-folder
+        holding audio. Folders without audio are skipped. Returns a non-existent
+        File when none of them holds a library. */
+    static juce::File findLibrary (const juce::Array<juce::File>& samplesFolders);
+
     /** Root of the plugin's own per-user support folder:
         ~/Library/Application Support/Zanders Audio/Zanders Piano on macOS,
         %APPDATA%/Zanders Audio/Zanders Piano on Windows. */
