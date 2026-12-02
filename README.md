@@ -9,10 +9,15 @@ the on-screen keybed, blend three mic positions, flip the listening perspective,
 sustain/mono, load and save presets, and shape the tone. It loads in Ableton Live or any
 VST3/AU host.
 
-The sound engine ships a **synthesized piano voice** so every control is audible out of
-the box, and it's built behind a clean sample-source seam: point the plugin at a folder
-of your own WAV samples (named by note, e.g. `C4.wav`) and the voices play those instead —
-see [Sound source](#sound-source).
+It plays the **Salamander Grand Piano** samples, which the macOS installer installs
+alongside it, and falls back to a built-in **synthesized piano voice** when no samples are
+there. You can also point it at a folder of your own samples (named by note, e.g.
+`C4.wav`) — see [Sound source](#sound-source).
+
+The user manual is [`docs/manual/index.html`](docs/manual/index.html): open it in a
+browser. It covers installing, the sound source, every control with its range and
+default, the meters and the keybed, presets and troubleshooting. When you change a
+control or a default, update the manual in the same pull request.
 
 ## Parameters
 
@@ -280,7 +285,7 @@ needed.)
 
 ## Installing on macOS
 
-The **macOS installer** (`ZandersPiano-<version>-macOS.pkg`) installs, for every user:
+The **macOS installer** (`ZandersPiano-macOS-v<version>-Installer.pkg`) installs, for every user:
 
 - the **VST3** in `/Library/Audio/Plug-Ins/VST3` and the **AU** in `/Library/Audio/Plug-Ins/Components`,
 - the **standalone app** in `/Applications`,
@@ -288,29 +293,44 @@ The **macOS installer** (`ZandersPiano-<version>-macOS.pkg`) installs, for every
   `/Library/Application Support/Zanders Audio/Zanders Piano/Samples/Salamander`, with their
   credits, so the piano plays sampled from the first note.
 
-Restart Ableton (or **Settings → Plug-Ins → Rescan**) afterwards. If you also have copies in
-`~/Library/Audio/Plug-Ins`, remove them so the host doesn't list the plug-in twice.
+Its **Customize** screen deselects any of the four. Restart Ableton (or **Settings →
+Plug-Ins → Rescan**) afterwards. If you also have copies in `~/Library/Audio/Plug-Ins`,
+remove them so the host doesn't list the plug-in twice.
 
 Every merge of `dev` into `main` publishes a GitHub release with the installer
-(`.github/workflows/release.yml`); it can also be built by hand from the Actions tab, or
-locally after a Release build:
+(`.github/workflows/release.yml`). To build it locally, after a Release build:
 
 ```sh
-scripts/make-macos-installer.sh ~/Library/Application\ Support/Zanders\ Audio/Zanders\ Piano/Samples/Salamander
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+cmake --build build --config Release
+packaging/build_installer.sh
 ```
 
-The script takes any folder holding Salamander's note files (CI uses the pinned
-[FLAC edition](https://github.com/sfzinstruments/SalamanderGrandPiano)) and writes
-`dist/ZandersPiano-<version>-macOS.pkg`. It signs the bundles ad-hoc unless
-`CODESIGN_IDENTITY` names a Developer ID Application certificate; with
-`INSTALLER_IDENTITY` (Developer ID Installer) and `NOTARY_PROFILE` set too, it signs and
-notarises the package as well. Until it is notarised, macOS blocks a downloaded
-package. From macOS Sequoia on, right-click → **Open** no longer gets past that: open the
-package once, then go to **System Settings → Privacy & Security**, click **Open Anyway**
-next to the message about Zanders Piano, and confirm (see
+The installer lands at `build/installer/ZandersPiano-macOS-v<version>-Installer.pkg`, and
+the version is read from `CMakeLists.txt`. The samples come from the folder given as the
+script's argument (or `SAMPLES_DIR`), by default your own install under
+`~/Library/Application Support/Zanders Audio/Zanders Piano/Samples/Salamander`; any folder
+holding Salamander's note files works (CI uses the pinned
+[FLAC edition](https://github.com/sfzinstruments/SalamanderGrandPiano)).
+
+The bundles are signed ad-hoc unless `CODESIGN_IDENTITY` names a Developer ID Application
+certificate. To sign the installer for distribution, set a Developer ID Installer identity,
+and add `NOTARY_PROFILE` (a `notarytool` keychain profile) to notarise it too:
+
+```sh
+CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+SIGN_IDENTITY="Developer ID Installer: Your Name (TEAMID)" \
+NOTARY_PROFILE=<profile> packaging/build_installer.sh
+```
+
+Until it is notarised, macOS blocks a downloaded installer. From macOS Sequoia on,
+right-click → **Open** no longer gets past that: open the package once, then go to
+**System Settings → Privacy & Security**, click **Open Anyway** next to the message about
+Zanders Piano, and confirm (see
 [Apple's guide](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)).
-The installer only accepts the Macs its binaries run on: their architectures and
-minimum macOS are read from the build (macOS 10.13 or later, set in `CMakeLists.txt`).
+The installer only accepts the Macs its binaries run on: their architectures and minimum
+macOS are read from the build (macOS 10.13 or later, set in `CMakeLists.txt`), and
+`REQUIRE_UNIVERSAL=1` makes the script refuse a build without both slices.
 
 ## Installing in Ableton (Windows)
 
@@ -330,10 +350,54 @@ behave, but no longer the look.
 
 ## CI
 
-`.github/workflows/build.yml` builds Windows VST3, macOS VST3 + AU, and Linux VST3 on every
-push, runs the unit tests, validates each build with **pluginval**, and uploads the binaries
-as downloadable artifacts — so you can grab a macOS build without owning a Mac.
+`.github/workflows/build.yml` builds the **Windows** VST3 on pushes to `dev` / `main`
+(not on pull requests: it rarely fails and takes the longest), runs the DSP and editor
+tests (`ctest`), validates the plugin with **pluginval**, and uploads the binary as a
+downloadable artifact. To build a PR on Windows before it merges, start it by hand from
+the Actions tab (Build > Run workflow).
+
+The test and performance workflows run on every pull request as well as on pushes:
+`.github/workflows/quality.yml` runs the audio thread under clang's **RealtimeSanitizer**
+(`Tests/rt_check.cpp`, on both the synthesized and the sampled voices) and a strict
+in-process pluginval on Linux, `.github/workflows/perf.yml` times `processBlock` with
+**nanobench** (`Tests/perf_bench.cpp`), and the SonarQube workflow below runs every unit
+test. The benchmark also builds the commit before (a pull request's base, or the branch's
+previous tip on a push) and times both on the same runner, failing at 1.5× the earlier
+commit; shared runners differ too much between machines to compare against a stored
+result. Pushes to `dev` / `main` also add to the long-term trend on `gh-pages`, which
+comments on a jump but doesn't fail the run.
+
+The Windows build matrix is Windows-only to conserve Actions minutes (macOS bills at 10×
+per minute, Linux at 1×); cross-platform compilation and the tests on Linux are still
+covered by the SonarQube workflow below, and macOS by the release workflow. Re-add the
+Linux/macOS legs to the matrix if the minute budget allows.
+
+`.github/workflows/sonarqube.yml` runs **SonarQube Cloud** static analysis over the C++ in
+`Source/` and `Tests/` on pushes to `dev` and on pull requests. C/C++ can't use
+SonarQube's Automatic Analysis, so the job builds with a CMake compilation database
+(`CMAKE_EXPORT_COMPILE_COMMANDS`) and feeds that to the scanner. It also runs the unit
+tests under coverage instrumentation (`-DPIANO_ENABLE_COVERAGE=ON`) and converts the
+result with `gcovr --sonarqube`, so SonarQube reports real line coverage for the DSP core.
+The project key and organization live in `sonar-project.properties`; the `SONAR_TOKEN`
+secret authenticates the upload. Following SonarQube's "Clean as You Code" model, the
+Quality Gate is enforced on **pull requests** (`sonar.qualitygate.wait=true`, so a red gate
+fails the check and can block the merge), while pushes to `dev` publish analysis without
+failing CI — the first branch analysis scores the whole existing codebase as "new code",
+which would fail on code that is already merged.
 
 `.github/workflows/release.yml` runs when `dev` is merged into `main`: it builds the macOS
 installer (with the samples), a Windows zip and a Linux tarball (plug-in and standalone,
 no samples), and publishes them as a GitHub release.
+
+The CI-only builds can be reproduced locally:
+
+```sh
+# RealtimeSanitizer (needs clang 20 or later)
+cmake -B build-rt -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 -DPIANO_RT_SANITIZE=ON
+cmake --build build-rt --target rt_check
+
+# Benchmark
+cmake -B build-bench -DCMAKE_BUILD_TYPE=Release -DPIANO_BUILD_BENCH=ON
+cmake --build build-bench --target perf_bench
+```
