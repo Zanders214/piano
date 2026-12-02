@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796217619909,
+  "lastUpdate": 1796225354904,
   "repoUrl": "https://github.com/ZandersAudio/piano",
   "entries": {
     "Zanders Piano DSP": [
@@ -77,6 +77,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "processBlock (sampled)",
             "value": 74760.012,
+            "unit": "ns/block"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "152227414+Zanders214@users.noreply.github.com",
+            "name": "Dennis Zanders",
+            "username": "Zanders214"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ec9e9a1d21870a85ca6639169da6bb90f25eecb3",
+          "message": "Merge pull request #8 from ZandersAudio/claude/installers-uninstall\n\nAdd uninstallers for macOS and Windows",
+          "timestamp": "2026-12-02T16:21:53+01:00",
+          "tree_id": "97a8a59dabaa1c32a8906505b679e486b61ac949",
+          "url": "https://github.com/ZandersAudio/piano/commit/ec9e9a1d21870a85ca6639169da6bb90f25eecb3"
+        },
+        "date": 1796225354330,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "processBlock",
+            "value": 158716.121,
+            "unit": "ns/block"
+          },
+          {
+            "name": "DSP load @48k/512",
+            "value": 1.488,
+            "unit": "%"
+          },
+          {
+            "name": "processBlock (sampled)",
+            "value": 108810.917,
             "unit": "ns/block"
           }
         ]
