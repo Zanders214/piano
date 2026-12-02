@@ -1,0 +1,109 @@
+name: Performance Benchmark
+
+on:
+  push:
+    branches: [ main, dev ]
+  pull_request:
+    branches: [ main, dev ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  benchmark:
+    name: nanobench
+    runs-on: ubuntu-latest          # single runner only — cross-OS numbers aren't comparable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0              # a PR also builds its base commit, below
+
+      - name: JUCE Linux deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libasound2-dev libjack-jackd2-dev libcurl4-openssl-dev \
+            libfreetype-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev \
+            libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev
+
+      - uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4 # v4.5.1
+
+      - name: Configure
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPIANO_BUILD_BENCH=ON
+
+      - name: Build perf_bench
+        run: cmake --build build --target perf_bench --parallel
+
+      # Shared runners come on more than one CPU model, and the timings differ
+      # by up to ~1.6x between them. Print which one this run got.
+      - name: Runner CPU
+        run: lscpu | grep -E 'Model name|^CPU\(s\)' || true
+
+      - name: Run benchmark
+        # JUCE nests the binary under <target>_artefacts/<config>/ — discover it.
+        run: |
+          BIN=$(find build -type f -name perf_bench -path '*_artefacts*' | head -1)
+          xvfb-run -a "$BIN" bench_result.json
+
+      # --- Compare with the commit before, on THIS runner ----------------------
+      # The stored trend comes from earlier runs on whatever machine they got, so
+      # comparing against it fails on a change of machine (or of where the linker
+      # put the code) as readily as on a slower audio path. Instead, build the
+      # commit before this one here too and time both, interleaved, three times
+      # each. For a PR that's its base; for a push, the branch's previous tip.
+      - name: Find the commit to compare with
+        id: base
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            BASE=${{ github.event.pull_request.base.sha }}
+          else
+            BASE=${{ github.event.before }}
+          fi
+          # A new branch or a manual run has no commit before it, and a commit
+          # from before the benchmark was added has nothing to time.
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "No earlier commit to compare with; skipping the comparison."
+          elif ! git cat-file -e "$BASE:Tests/perf_bench.cpp" 2>/dev/null; then
+            echo "The earlier commit has no benchmark yet; skipping the comparison."
+          else
+            echo "sha=$BASE" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build the earlier commit's perf_bench
+        if: steps.base.outputs.sha != ''
+        run: |
+          git worktree add ../base ${{ steps.base.outputs.sha }}
+          cmake -S ../base -B build-base -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DPIANO_BUILD_BENCH=ON -DPIANO_BUILD_TESTS=OFF -DJUCE_PATH="$PWD/build/_deps/juce-src"
+          cmake --build build-base --target perf_bench --parallel
+
+      - name: Compare with the earlier commit
+        if: steps.base.outputs.sha != ''
+        run: |
+          HEAD_BIN=$(find build -type f -name perf_bench -path '*_artefacts*' | head -1)
+          BASE_BIN=$(find build-base -type f -name perf_bench -path '*_artefacts*' | head -1)
+          for i in 1 2 3; do
+            xvfb-run -a "$BASE_BIN" "base-$i.json"
+            xvfb-run -a "$HEAD_BIN" "head-$i.json"
+          done
+          python3 .github/scripts/compare_bench.py 1.5 base-*.json -- head-*.json
+
+      # --- Pushes to dev / main: the long-term trend on gh-pages ---------------
+      # This records the graph. It still comments on a jump, but it doesn't fail
+      # the run: its previous point may come from a different CPU model, so the
+      # same-runner comparison above is what fails on a real regression.
+      - uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: Zanders Piano DSP
+          tool: customSmallerIsBetter
+          output-file-path: bench_result.json
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          gh-pages-branch: gh-pages
+          benchmark-data-dir-path: dev/bench
+          auto-push: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' }}
+          comment-on-alert: true
+          fail-on-alert: false
+          alert-threshold: '150%'
+          summary-always: true

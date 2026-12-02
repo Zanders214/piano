@@ -5,6 +5,7 @@
 #include "PianoVoice.h"
 #include "SampleLibrary.h"
 #include "StudioChain.h"
+#include "RtSafety.h"
 #include <atomic>
 #include <array>
 #include <cmath>
@@ -208,7 +209,13 @@ public:
     }
 
     // ---- audio ---------------------------------------------------------------
-    void process (juce::AudioBuffer<float>& buffer) noexcept
+    /** Renders one block into `buffer` (cleared by the caller).
+
+        Runs on the audio thread, so it must never allocate, lock or syscall.
+        PIANO_RT_NONBLOCKING marks it [[clang::nonblocking]] under the RTSan
+        build, which enforces exactly that (no-op everywhere else). All buffers
+        are allocated up front in prepare(). */
+    void process (juce::AudioBuffer<float>& buffer) noexcept PIANO_RT_NONBLOCKING
     {
         const int n = buffer.getNumSamples();
         if (n > dryBus.getNumSamples())

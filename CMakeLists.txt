@@ -98,10 +98,42 @@ target_link_libraries(ZandersPiano
         juce::juce_recommended_warning_flags)
 
 # ---------------------------------------------------------------------------
+# Real-time-safety check (clang RealtimeSanitizer). Opt-in, CI-only: builds a
+# tiny console driver that runs the audio-thread DSP under -fsanitize=realtime,
+# so any malloc / lock / syscall reached on the audio thread fails the build.
+# Needs clang >= 20; see .github/workflows/quality.yml. OFF for normal builds,
+# so MSVC / release / analysis builds are completely unaffected.
+# ---------------------------------------------------------------------------
+option(PIANO_RT_SANITIZE "Build rt_check with clang RealtimeSanitizer (needs clang>=20)" OFF)
+
+if(PIANO_RT_SANITIZE)
+    juce_add_console_app(rt_check PRODUCT_NAME "rt_check")
+    juce_generate_juce_header(rt_check)
+    set_target_properties(rt_check PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    # Same translation units as the plugin (the driver builds the real processor,
+    # whose createEditor() pulls in the editor + its look-and-feel + font data).
+    target_sources(rt_check PRIVATE Tests/rt_check.cpp ${PIANO_APP_SOURCES})
+    target_include_directories(rt_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+    target_compile_definitions(rt_check PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JucePlugin_Name="Zanders Piano"
+        "PIANO_RT_NONBLOCKING=[[clang::nonblocking]]")     # CMake passes brackets fine inside quotes
+    target_compile_options(rt_check PRIVATE -fsanitize=realtime)
+    target_link_options   (rt_check PRIVATE -fsanitize=realtime)
+    target_link_libraries(rt_check PRIVATE
+        ZandersPianoData                                    # embedded fonts (BinaryData) used by the editor
+        juce::juce_audio_utils
+        juce::juce_dsp
+        juce::juce_recommended_config_flags)
+endif()
+
+# ---------------------------------------------------------------------------
 # Unit tests for the DSP core (PianoEngine). Headless and framework-free, so
 # they run on every platform without a display. Run with: ctest --test-dir build
 # ---------------------------------------------------------------------------
 option(PIANO_BUILD_TESTS "Build PianoEngine unit tests" ON)
+option(PIANO_ENABLE_COVERAGE "Instrument the unit tests for gcov/llvm coverage" OFF)
 
 if(PIANO_BUILD_TESTS)
     enable_testing()
@@ -114,13 +146,23 @@ if(PIANO_BUILD_TESTS)
         JUCE_STANDALONE_APPLICATION=1
         JUCE_USE_CURL=0
         JUCE_WEB_BROWSER=0)
+    # Coverage builds leave out JUCE's recommended config flags: they add -O3
+    # after the target's own options, which would override the -O0 below.
     target_link_libraries(PianoTests
         PRIVATE
             juce::juce_audio_basics
             juce::juce_audio_formats
             juce::juce_dsp
-            juce::juce_recommended_config_flags
+            $<$<NOT:$<BOOL:${PIANO_ENABLE_COVERAGE}>>:juce::juce_recommended_config_flags>
             juce::juce_recommended_warning_flags)
+
+    # Coverage instrumentation for the DSP core, fed to SonarQube from CI. Only
+    # the DSP test target is instrumented, and -O0 keeps gcov's line and branch
+    # counts honest (at -O3 the optimiser merges and duplicates branches).
+    if(PIANO_ENABLE_COVERAGE)
+        target_compile_options(PianoTests PRIVATE --coverage -O0 -g)
+        target_link_options(PianoTests PRIVATE --coverage)
+    endif()
 
     add_test(NAME PianoEngine COMMAND PianoTests)
 
@@ -152,4 +194,40 @@ if(PIANO_BUILD_TESTS)
         endif()
     endif()
     add_test(NAME PianoEditor COMMAND ${PIANO_GUI_TEST_LAUNCHER} $<TARGET_FILE:PianoEditorTests>)
+endif()
+
+# ---------------------------------------------------------------------------
+# Performance micro-benchmark (nanobench). Opt-in, CI-only: builds a console app
+# that times the real processBlock and writes a github-action-benchmark JSON for
+# the trend dashboard (.github/workflows/perf.yml). Fetches nanobench, used
+# header-only. OFF for normal builds.
+# ---------------------------------------------------------------------------
+option(PIANO_BUILD_BENCH "Build the perf_bench micro-benchmark (fetches nanobench)" OFF)
+
+if(PIANO_BUILD_BENCH)
+    include(FetchContent)
+    FetchContent_Declare(nanobench
+        GIT_REPOSITORY https://github.com/martinus/nanobench.git
+        GIT_TAG        v4.3.11
+        GIT_SHALLOW    TRUE)
+    FetchContent_MakeAvailable(nanobench)
+
+    juce_add_console_app(perf_bench PRODUCT_NAME "perf_bench")
+    juce_generate_juce_header(perf_bench)
+    set_target_properties(perf_bench PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    # Same translation units as the plugin (the bench builds the real processor,
+    # whose createEditor() pulls in the editor + its look-and-feel + font data).
+    target_sources(perf_bench PRIVATE Tests/perf_bench.cpp ${PIANO_APP_SOURCES})
+    target_include_directories(perf_bench PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/Source
+        ${nanobench_SOURCE_DIR}/src/include)   # header-only: we define ANKERL_NANOBENCH_IMPLEMENT ourselves
+    target_compile_definitions(perf_bench PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JucePlugin_Name="Zanders Piano")
+    target_link_libraries(perf_bench PRIVATE
+        ZandersPianoData                           # embedded fonts (BinaryData) used by the editor
+        juce::juce_audio_utils
+        juce::juce_dsp
+        juce::juce_recommended_config_flags)
 endif()

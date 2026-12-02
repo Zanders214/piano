@@ -1,7 +1,7 @@
 name: Release
 
 # Publishes a GitHub release whenever dev is merged into main:
-#   macOS   - ZandersPiano-<version>-macOS.pkg: VST3, AU, standalone app and the
+#   macOS   - ZandersPiano-macOS-v<version>-Installer.pkg: VST3, AU, standalone app and the
 #             Salamander Grand Piano samples, so the piano plays sampled out of the box
 #   Windows - VST3 + standalone (zip, no samples)
 #   Linux   - VST3 + standalone (tarball, no samples)
@@ -96,7 +96,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p salamander
-          curl -fL --retry 3 \
+          curl --proto =https --proto-redir =https -fL --retry 3 \
             "https://codeload.github.com/${SALAMANDER_REPO}/tar.gz/${SALAMANDER_SHA}" \
             | tar -xz -C salamander --strip-components=2 '*/Samples/*.flac'
           ls salamander | wc -l
@@ -110,7 +110,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="$(sed -nE 's/^project\(ZandersPiano VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)"
-          scripts/make-macos-installer.sh salamander "dist/ZandersPiano-${VERSION}-macOS.pkg"
+          OUTPUT="dist/ZandersPiano-macOS-v${VERSION}-Installer.pkg" packaging/build_installer.sh salamander
 
       - name: Package Windows release
         if: runner.os == 'Windows'
@@ -183,7 +183,7 @@ jobs:
           {
             printf 'Automated release from dev → main PR [#%s](%s): %s\n\n' "$PR_NUMBER" "$PR_URL" "$PR_TITLE"
             printf '### Downloads\n\n'
-            printf -- '- **macOS:** Run `ZandersPiano-%s-macOS.pkg`. It installs the VST3 and AU plug-ins and the standalone app for every user, plus the Salamander Grand Piano samples, so the piano plays sampled from the first note.\n' "$VERSION"
+            printf -- '- **macOS:** Run `ZandersPiano-macOS-v%s-Installer.pkg`. It installs the VST3 and AU plug-ins and the standalone app for every user, plus the Salamander Grand Piano samples, so the piano plays sampled from the first note (**Customize** deselects any of them).\n' "$VERSION"
             printf -- '- **Windows:** `ZandersPiano-Windows-x64.zip` (VST3 + standalone; samples not included)\n'
             printf -- '- **Linux:** `ZandersPiano-Linux-x64.tar.gz` (VST3 + standalone; samples not included)\n\n'
             printf 'The macOS installer is not notarised yet, so macOS blocks it at first. Open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway** ([Apple'"'"'s guide](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)). Requires macOS 10.13 or later.\n\n'
