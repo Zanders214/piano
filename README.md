@@ -297,6 +297,15 @@ Its **Customize** screen deselects any of the four. Restart Ableton (or **Settin
 Plug-Ins → Rescan**) afterwards. If you also have copies in `~/Library/Audio/Plug-Ins`,
 remove them so the host doesn't list the plug-in twice.
 
+To remove it, run the **macOS uninstaller** (`ZandersPiano-macOS-v<version>-Uninstaller.pkg`,
+on the same release): macOS Installer has no uninstall mode, so it is a second package that
+installs nothing and runs `packaging/uninstall.sh`. It removes the VST3, AU, app and the
+installed samples, any copies of the plug-ins in a user's own `~/Library/Audio/Plug-Ins`, and
+the installer's receipts. Settings, presets and sample libraries a user added to their own
+`~/Library/Application Support/Zanders Audio/Zanders Piano/Samples` are kept.
+`sudo packaging/uninstall.sh` does the same without the package, and
+`packaging/build_uninstaller.sh` builds the package.
+
 Every merge of `dev` into `main` publishes a GitHub release with the installer
 (`.github/workflows/release.yml`). To build it locally, after a Release build:
 
@@ -332,9 +341,18 @@ The installer only accepts the Macs its binaries run on: their architectures and
 macOS are read from the build (macOS 10.13 or later, set in `CMakeLists.txt`), and
 `REQUIRE_UNIVERSAL=1` makes the script refuse a build without both slices.
 
-## Installing in Ableton (Windows)
+## Installing on Windows
 
-1. Copy `Zanders Piano.vst3` into your VST3 folder, e.g. `C:\Program Files\Common Files\VST3`.
+The **Windows installer** (`ZandersPiano-Windows-x64-Setup.exe`, on each release) installs the
+VST3 in `C:\Program Files\Common Files\VST3` and the standalone app in
+`C:\Program Files\ZandersAudio\Zanders Piano`, either one optional (no samples: see
+[Sound source](#sound-source)). Settings → Apps, or **Uninstall Zanders Piano** in the Start
+menu, removes them. `packaging/windows/build-installer.ps1` builds it after a Release build,
+with [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 or later installed.
+
+### In Ableton
+
+1. Run the installer, or copy `Zanders Piano.vst3` into your VST3 folder, e.g. `C:\Program Files\Common Files\VST3`.
 2. In Ableton: **Options → Preferences → Plug-Ins**, enable **VST3** and rescan.
 3. Drop **Zanders Piano** onto a MIDI track and play.
 
@@ -353,7 +371,9 @@ behave, but no longer the look.
 `.github/workflows/build.yml` builds the **Windows** VST3 on pushes to `dev` / `main`
 (not on pull requests: it rarely fails and takes the longest), runs the DSP and editor
 tests (`ctest`), validates the plugin with **pluginval**, and uploads the binary as a
-downloadable artifact. To build a PR on Windows before it merges, start it by hand from
+downloadable artifact. It also builds the Windows installer and tries it out (a silent
+install with every part where hosts and Windows look for it, a clean uninstall, then the
+VST3 alone), uploading it as `ZandersPiano-Windows-Installer`. To build a PR on Windows before it merges, start it by hand from
 the Actions tab (Build > Run workflow).
 
 The test and performance workflows run on every pull request as well as on pushes:
@@ -386,8 +406,11 @@ failing CI — the first branch analysis scores the whole existing codebase as "
 which would fail on code that is already merged.
 
 `.github/workflows/release.yml` runs when `dev` is merged into `main`: it builds the macOS
-installer (with the samples), a Windows zip and a Linux tarball (plug-in and standalone,
-no samples), and publishes them as a GitHub release.
+installer (with the samples) and uninstaller, a Windows installer and zip and a Linux
+tarball (plug-in and standalone, no samples), and publishes them as a GitHub release. Before
+that, `packaging/test_installer.sh` installs the macOS package for real on the runner, with
+a decoy copy of the piano elsewhere on the disk that it must leave alone, and uninstalls it
+with no bundles, samples or receipts left.
 
 The CI-only builds can be reproduced locally:
 

@@ -101,7 +101,7 @@ jobs:
             | tar -xz -C salamander --strip-components=2 '*/Samples/*.flac'
           ls salamander | wc -l
 
-      - name: Build macOS installer
+      - name: Build and test macOS installer and uninstaller
         if: runner.os == 'macOS'
         shell: bash
         env:
@@ -111,6 +111,11 @@ jobs:
           set -euo pipefail
           VERSION="$(sed -nE 's/^project\(ZandersPiano VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)"
           OUTPUT="dist/ZandersPiano-macOS-v${VERSION}-Installer.pkg" packaging/build_installer.sh salamander
+          OUTPUT="dist/ZandersPiano-macOS-v${VERSION}-Uninstaller.pkg" packaging/build_uninstaller.sh
+          # Installed for real (and not relocated onto a decoy copy), then
+          # uninstalled with nothing left, before anything is published.
+          packaging/test_installer.sh "dist/ZandersPiano-macOS-v${VERSION}-Installer.pkg" \
+                                      "dist/ZandersPiano-macOS-v${VERSION}-Uninstaller.pkg"
 
       - name: Package Windows release
         if: runner.os == 'Windows'
@@ -122,6 +127,9 @@ jobs:
           Copy-Item 'build/ZandersPiano_artefacts/Release/VST3/Zanders Piano.vst3' "$out/VST3" -Recurse
           Copy-Item 'build/ZandersPiano_artefacts/Release/Standalone/Zanders Piano.exe' "$out/Standalone"
           Compress-Archive -Path $out -DestinationPath dist/ZandersPiano-Windows-x64.zip
+
+          # The installer, with the same files (the Build workflow tests it).
+          ./packaging/windows/build-installer.ps1 -OutputDir dist -BuildNumber $env:GITHUB_RUN_NUMBER
 
       - name: Package Linux release
         if: runner.os == 'Linux'
@@ -183,8 +191,8 @@ jobs:
           {
             printf 'Automated release from dev → main PR [#%s](%s): %s\n\n' "$PR_NUMBER" "$PR_URL" "$PR_TITLE"
             printf '### Downloads\n\n'
-            printf -- '- **macOS:** Run `ZandersPiano-macOS-v%s-Installer.pkg`. It installs the VST3 and AU plug-ins and the standalone app for every user, plus the Salamander Grand Piano samples, so the piano plays sampled from the first note (**Customize** deselects any of them).\n' "$VERSION"
-            printf -- '- **Windows:** `ZandersPiano-Windows-x64.zip` (VST3 + standalone; samples not included)\n'
+            printf -- '- **macOS:** Run `ZandersPiano-macOS-v%s-Installer.pkg`. It installs the VST3 and AU plug-ins and the standalone app for every user, plus the Salamander Grand Piano samples, so the piano plays sampled from the first note (**Customize** deselects any of them). To remove it all, run `ZandersPiano-macOS-v%s-Uninstaller.pkg`.\n' "$VERSION" "$VERSION"
+            printf -- '- **Windows:** Run `ZandersPiano-Windows-x64-Setup.exe`. It installs the VST3 in `C:\\Program Files\\Common Files\\VST3` and the standalone app in `C:\\Program Files\\ZandersAudio`, each one optional (samples not included). To remove them, use Settings → Apps, or **Uninstall Zanders Piano** in the Start menu. `ZandersPiano-Windows-x64.zip` has the same files for installing by hand. The installer is not code-signed yet, so Windows SmartScreen may warn: choose **More info**, then **Run anyway**.\n'
             printf -- '- **Linux:** `ZandersPiano-Linux-x64.tar.gz` (VST3 + standalone; samples not included)\n\n'
             printf 'The macOS installer is not notarised yet, so macOS blocks it at first. Open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway** ([Apple'"'"'s guide](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)). Requires macOS 10.13 or later.\n\n'
             printf '### Credits\n\n'
