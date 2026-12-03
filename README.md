@@ -1,13 +1,13 @@
 # Zanders Piano
 
-A **grand-piano instrument** plugin (VST3 / AU) built with [JUCE](https://juce.com).
+A **grand-piano instrument** plugin (VST3 / AU / AAX) built with [JUCE](https://juce.com).
 
 Zanders Piano wears the **Zanders Plugins Designs** rack look shared by every Zanders
 plug-in: a brushed-aluminium faceplate (black anodised in dark mode) with engraved
 legends, knurled knobs, black push keys, LEDs and LED meters. Play it over MIDI or with
 the on-screen keybed, blend three mic positions, flip the listening perspective, toggle
 sustain/mono, load and save presets, and shape the tone. It loads in Ableton Live or any
-VST3/AU host.
+VST3/AU host, and in Pro Tools (AAX; see [Pro Tools](#pro-tools)).
 
 It plays the **Salamander Grand Piano** samples, which the macOS installer installs
 alongside it, and falls back to a built-in **synthesized piano voice** when no samples are
@@ -248,8 +248,9 @@ xcrun stapler staple "Zanders Piano.vst3"
 
 Build products land under `build/ZandersPiano_artefacts/Release/`:
 
-- **Windows:** `VST3/Zanders Piano.vst3`
-- **macOS:** `VST3/Zanders Piano.vst3` and `AU/Zanders Piano.component`
+- **Windows:** `VST3/Zanders Piano.vst3` and `AAX/Zanders Piano.aaxplugin`
+- **macOS:** `VST3/Zanders Piano.vst3`, `AU/Zanders Piano.component` and `AAX/Zanders Piano.aaxplugin`
+- **Linux:** `VST3/Zanders Piano.vst3` (Avid has no AAX for Linux)
 - A **Standalone** app is also built for quick testing without a host.
 
 Run the tests (the headless DSP tests, and the editor and presets rendered offscreen) with:
@@ -288,19 +289,20 @@ needed.)
 The **macOS installer** (`ZandersPiano-macOS-v<version>-Installer.pkg`) installs, for every user:
 
 - the **VST3** in `/Library/Audio/Plug-Ins/VST3` and the **AU** in `/Library/Audio/Plug-Ins/Components`,
+- the **AAX** for Pro Tools in `/Library/Application Support/Avid/Audio/Plug-Ins`,
 - the **standalone app** in `/Applications`,
 - the **Salamander Grand Piano** note samples (480 files, about 700 MB) in
   `/Library/Application Support/Zanders Audio/Zanders Piano/Samples/Salamander`, with their
   credits, so the piano plays sampled from the first note.
 
-Its **Customize** screen deselects any of the four. Restart Ableton (or **Settings →
+Its **Customize** screen deselects any of the five. Restart Ableton (or **Settings →
 Plug-Ins → Rescan**) afterwards. If you also have copies in `~/Library/Audio/Plug-Ins`,
 remove them so the host doesn't list the plug-in twice.
 
 To remove it, run the **macOS uninstaller** (`ZandersPiano-macOS-v<version>-Uninstaller.pkg`,
 on the same release): macOS Installer has no uninstall mode, so it is a second package that
-installs nothing and runs `packaging/uninstall.sh`. It removes the VST3, AU, app and the
-installed samples, any copies of the plug-ins in a user's own `~/Library/Audio/Plug-Ins`, and
+installs nothing and runs `packaging/uninstall.sh`. It removes the VST3, AU, AAX, app and
+the installed samples, any copies of the plug-ins in a user's own `~/Library/Audio/Plug-Ins`, and
 the installer's receipts. Settings, presets and sample libraries a user added to their own
 `~/Library/Application Support/Zanders Audio/Zanders Piano/Samples` are kept.
 `sudo packaging/uninstall.sh` does the same without the package, and
@@ -344,8 +346,9 @@ macOS are read from the build (macOS 10.13 or later, set in `CMakeLists.txt`), a
 ## Installing on Windows
 
 The **Windows installer** (`ZandersPiano-Windows-x64-Setup.exe`, on each release) installs the
-VST3 in `C:\Program Files\Common Files\VST3` and the standalone app in
-`C:\Program Files\ZandersAudio\Zanders Piano`, either one optional (no samples: see
+VST3 in `C:\Program Files\Common Files\VST3`, the AAX in
+`C:\Program Files\Common Files\Avid\Audio\Plug-Ins` and the standalone app in
+`C:\Program Files\ZandersAudio\Zanders Piano`, each one optional (no samples: see
 [Sound source](#sound-source)). Settings → Apps, or **Uninstall Zanders Piano** in the Start
 menu, removes them. `packaging/windows/build-installer.ps1` builds it after a Release build,
 with [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 or later installed.
@@ -355,6 +358,20 @@ with [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 or later installed.
 1. Run the installer, or copy `Zanders Piano.vst3` into your VST3 folder, e.g. `C:\Program Files\Common Files\VST3`.
 2. In Ableton: **Options → Preferences → Plug-Ins**, enable **VST3** and rescan.
 3. Drop **Zanders Piano** onto a MIDI track and play.
+
+## Pro Tools
+
+The AAX is built on macOS and Windows with the AAX SDK that JUCE includes, and the
+installers put it in Pro Tools' plug-in folder. It isn't signed with PACE's `wraptool` yet,
+so it loads in **Pro Tools Developer** only. The retail Pro Tools skips unsigned plug-ins;
+signing needs a PACE developer account and Avid's AAX approval (Pre-Drop's
+[release workflow](https://github.com/ZandersAudio/pre-drop/blob/main/.github/workflows/release.yml)
+shows the steps).
+
+In Pro Tools, Zanders Piano is a virtual instrument: put it on an instrument track's insert,
+where it is listed under **Instrument**. It plays the same samples as the VST3 and AU, so on
+Windows it plays its synthesized voice unless you add the samples (see
+[Sound source](#sound-source)).
 
 ## Design reference
 
@@ -373,7 +390,8 @@ behave, but no longer the look.
 tests (`ctest`), validates the plugin with **pluginval**, and uploads the binary as a
 downloadable artifact. It also builds the Windows installer and tries it out (a silent
 install with every part where hosts and Windows look for it, a clean uninstall, then the
-VST3 alone), uploading it as `ZandersPiano-Windows-Installer`. To build a PR on Windows before it merges, start it by hand from
+VST3 alone), uploading it as `ZandersPiano-Windows-Installer`. The AAX is built and
+installed there too, but nothing loads it: pluginval doesn't test AAX. To build a PR on Windows before it merges, start it by hand from
 the Actions tab (Build > Run workflow).
 
 The test and performance workflows run on every pull request as well as on pushes:

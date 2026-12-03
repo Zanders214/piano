@@ -36,12 +36,20 @@ else()
     FetchContent_MakeAvailable(JUCE)
 endif()
 
+# AAX (Pro Tools) is built on macOS and Windows only, as Avid supports. JUCE
+# includes the AAX SDK. Unsigned, it loads in Pro Tools Developer; the retail
+# Pro Tools needs it signed with PACE's wraptool first.
+set(ZANDERSPIANO_FORMATS VST3 AU Standalone)
+if(APPLE OR WIN32)
+    list(APPEND ZANDERSPIANO_FORMATS AAX)
+endif()
+
 juce_add_plugin(ZandersPiano
     COMPANY_NAME                "ZandersAudio"
     BUNDLE_ID                   com.zandersaudio.zanderspiano
     PLUGIN_MANUFACTURER_CODE    Zand
     PLUGIN_CODE                 Zpno
-    FORMATS                     VST3 AU Standalone
+    FORMATS                     ${ZANDERSPIANO_FORMATS}
     PRODUCT_NAME                "Zanders Piano"
     IS_SYNTH                    TRUE
     NEEDS_MIDI_INPUT            TRUE
@@ -56,7 +64,10 @@ juce_add_plugin(ZandersPiano
     # optimisation; hosts fall back to loading the plugin without it.
     VST3_AUTO_MANIFEST          FALSE
     VST3_CATEGORIES             Instrument
-    AU_MAIN_TYPE                kAudioUnitType_MusicDevice)
+    AU_MAIN_TYPE                kAudioUnitType_MusicDevice
+    AAX_IDENTIFIER              com.zandersaudio.zanderspiano
+    AAX_CATEGORY                AAX_ePlugInCategory_SWGenerators
+    DISABLE_AAX_MULTI_MONO      TRUE)
 
 juce_generate_juce_header(ZandersPiano)
 

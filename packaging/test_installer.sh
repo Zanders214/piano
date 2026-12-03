@@ -21,6 +21,7 @@ SAMPLES="/Library/Application Support/Zanders Audio/$PRODUCT/Samples/Salamander"
 BUNDLES=(
   "/Library/Audio/Plug-Ins/VST3/$PRODUCT.vst3"
   "/Library/Audio/Plug-Ins/Components/$PRODUCT.component"
+  "/Library/Application Support/Avid/Audio/Plug-Ins/$PRODUCT.aaxplugin"
   "/Applications/$PRODUCT.app"
 )
 
