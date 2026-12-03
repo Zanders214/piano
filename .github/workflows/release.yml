@@ -1,9 +1,9 @@
 name: Release
 
 # Publishes a GitHub release whenever dev is merged into main:
-#   macOS   - ZandersPiano-macOS-v<version>-Installer.pkg: VST3, AU, standalone app and the
-#             Salamander Grand Piano samples, so the piano plays sampled out of the box
-#   Windows - VST3 + standalone (zip, no samples)
+#   macOS   - ZandersPiano-macOS-v<version>-Installer.pkg: VST3, AU, AAX, standalone app and
+#             the Salamander Grand Piano samples, so the piano plays sampled out of the box
+#   Windows - VST3 + AAX + standalone (installer and zip, no samples)
 #   Linux   - VST3 + standalone (tarball, no samples)
 
 on:
@@ -123,8 +123,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $out = 'package/Zanders Piano'
-          New-Item -ItemType Directory -Force "$out/VST3", "$out/Standalone", dist | Out-Null
+          New-Item -ItemType Directory -Force "$out/VST3", "$out/AAX", "$out/Standalone", dist | Out-Null
           Copy-Item 'build/ZandersPiano_artefacts/Release/VST3/Zanders Piano.vst3' "$out/VST3" -Recurse
+          Copy-Item 'build/ZandersPiano_artefacts/Release/AAX/Zanders Piano.aaxplugin' "$out/AAX" -Recurse
           Copy-Item 'build/ZandersPiano_artefacts/Release/Standalone/Zanders Piano.exe' "$out/Standalone"
           Compress-Archive -Path $out -DestinationPath dist/ZandersPiano-Windows-x64.zip
 
@@ -191,9 +192,10 @@ jobs:
           {
             printf 'Automated release from dev → main PR [#%s](%s): %s\n\n' "$PR_NUMBER" "$PR_URL" "$PR_TITLE"
             printf '### Downloads\n\n'
-            printf -- '- **macOS:** Run `ZandersPiano-macOS-v%s-Installer.pkg`. It installs the VST3 and AU plug-ins and the standalone app for every user, plus the Salamander Grand Piano samples, so the piano plays sampled from the first note (**Customize** deselects any of them). To remove it all, run `ZandersPiano-macOS-v%s-Uninstaller.pkg`.\n' "$VERSION" "$VERSION"
-            printf -- '- **Windows:** Run `ZandersPiano-Windows-x64-Setup.exe`. It installs the VST3 in `C:\\Program Files\\Common Files\\VST3` and the standalone app in `C:\\Program Files\\ZandersAudio`, each one optional (samples not included). To remove them, use Settings → Apps, or **Uninstall Zanders Piano** in the Start menu. `ZandersPiano-Windows-x64.zip` has the same files for installing by hand. The installer is not code-signed yet, so Windows SmartScreen may warn: choose **More info**, then **Run anyway**.\n'
+            printf -- '- **macOS:** Run `ZandersPiano-macOS-v%s-Installer.pkg`. It installs the VST3, AU and AAX plug-ins and the standalone app for every user, plus the Salamander Grand Piano samples, so the piano plays sampled from the first note (**Customize** deselects any of them). To remove it all, run `ZandersPiano-macOS-v%s-Uninstaller.pkg`.\n' "$VERSION" "$VERSION"
+            printf -- '- **Windows:** Run `ZandersPiano-Windows-x64-Setup.exe`. It installs the VST3 in `C:\\Program Files\\Common Files\\VST3`, the AAX in `C:\\Program Files\\Common Files\\Avid\\Audio\\Plug-Ins` and the standalone app in `C:\\Program Files\\ZandersAudio`, each one optional (samples not included). To remove them, use Settings → Apps, or **Uninstall Zanders Piano** in the Start menu. `ZandersPiano-Windows-x64.zip` has the same files for installing by hand. The installer is not code-signed yet, so Windows SmartScreen may warn: choose **More info**, then **Run anyway**.\n'
             printf -- '- **Linux:** `ZandersPiano-Linux-x64.tar.gz` (VST3 + standalone; samples not included)\n\n'
+            printf 'The AAX is not PACE-signed yet, so it loads in Pro Tools Developer only, not the retail Pro Tools.\n\n'
             printf 'The macOS installer is not notarised yet, so macOS blocks it at first. Open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway** ([Apple'"'"'s guide](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)). Requires macOS 10.13 or later.\n\n'
             printf '### Credits\n\n'
             printf 'Samples: *Salamander Grand Piano v3* by Alexander Holm, licensed [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). FLAC edition from [sfzinstruments/SalamanderGrandPiano](https://github.com/sfzinstruments/SalamanderGrandPiano).\n'

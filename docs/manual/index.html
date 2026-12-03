@@ -420,7 +420,7 @@ footer { margin-top: 36px; display: flex; flex-wrap: wrap; justify-content: spac
         <i class="s tl"></i><i class="s tr"></i><i class="s bl"></i><i class="s br"></i>
         <div class="unit-head"><span class="unit-num">01</span><h2 id="h-install">Installing</h2></div>
         <div class="groove"></div>
-        <p>Zanders Piano comes as a VST3, an AU (Mac only) and a standalone app. On a Mac the installer also brings the piano samples.</p>
+        <p>Zanders Piano comes as a VST3, an AU (Mac only), an AAX for Pro Tools and a standalone app. On a Mac the installer also brings the piano samples.</p>
         <div class="table-wrap">
           <table class="paths">
             <thead><tr><th scope="col"></th><th scope="col">macOS</th><th scope="col">Windows</th></tr></thead>
@@ -429,6 +429,7 @@ footer { margin-top: 36px; display: flex; flex-wrap: wrap; justify-content: spac
               <tr><td class="name">Computers</td><td>Apple Silicon, and Intel on macOS 10.13 or later</td><td>64-bit</td></tr>
               <tr><td class="name">VST3</td><td class="range">/Library/Audio/Plug-Ins/VST3</td><td class="range">C:\Program Files\Common Files\VST3</td></tr>
               <tr><td class="name">AU</td><td class="range">/Library/Audio/Plug-Ins/Components</td><td class="muted">Not on Windows</td></tr>
+              <tr><td class="name">AAX</td><td class="range">/Library/Application Support/Avid/Audio/Plug-Ins</td><td class="range">C:\Program Files\Common Files\Avid\Audio\Plug-Ins</td></tr>
               <tr><td class="name">Standalone</td><td class="range">/Applications</td><td class="range">C:\Program Files\ZandersAudio</td></tr>
               <tr><td class="name">Samples</td><td class="range">/Library/Application Support/Zanders Audio/Zanders Piano/Samples</td><td class="muted">Not in the Windows download: see <a href="#sound-source">Sound source</a></td></tr>
             </tbody>
@@ -436,8 +437,8 @@ footer { margin-top: 36px; display: flex; flex-wrap: wrap; justify-content: spac
         </div>
         <p><strong>On a Mac</strong>, run the installer. It puts every part in its place. Click <strong>Customize</strong> to leave a format out, or the samples (about 700&nbsp;MB): without them the piano plays its built-in synthesized voice.</p>
         <p>The installer isn't notarised yet, so macOS stops it the first time. Open it once, then go to <strong>System Settings → Privacy &amp; Security</strong>, click <strong>Open Anyway</strong> next to the message about Zanders Piano and confirm. Apple's <a href="https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac">guide</a> walks through it.</p>
-        <p><strong>On Windows</strong>, run the installer. It puts the plug-in and the app in their places, and you can leave either out. Windows may warn that the installer isn't signed: choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
-        <p>Then restart your DAW so it scans for new plug-ins. Zanders Piano is an instrument, listed under <strong>ZandersAudio</strong> as <strong>Zanders Piano</strong>. In Ableton Live, if it doesn't show up, open <strong>Settings → Plug-Ins</strong>, make sure VST3 (or Audio Units on a Mac) is switched on, and rescan.</p>
+        <p><strong>On Windows</strong>, run the installer. It puts the plug-ins and the app in their places, and you can leave any of them out. Windows may warn that the installer isn't signed: choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
+        <p>Then restart your DAW so it scans for new plug-ins. Zanders Piano is an instrument, listed under <strong>ZandersAudio</strong> as <strong>Zanders Piano</strong>. In Ableton Live, if it doesn't show up, open <strong>Settings → Plug-Ins</strong>, make sure VST3 (or Audio Units on a Mac) is switched on, and rescan. In Pro Tools, put it on an instrument track's insert, where it is under <strong>Instrument</strong>. For now the AAX isn't signed for the regular Pro Tools, so it only loads in Pro Tools Developer.</p>
         <h3>Uninstalling</h3>
         <p><strong>On a Mac</strong>, run <code>ZandersPiano-macOS-v0.1.0-Uninstaller.pkg</code>, from the same download page as the installer. It removes every format and the installed samples, and any copies of the plug-ins in your own Library folder.</p>
         <p><strong>On Windows</strong>, open <strong>Settings → Apps</strong> and uninstall Zanders Piano, or choose <strong>Uninstall Zanders Piano</strong> in the Start menu.</p>

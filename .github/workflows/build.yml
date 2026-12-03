@@ -120,4 +120,5 @@ jobs:
           path: |
             build/ZandersPiano_artefacts/Release/VST3/*.vst3
             build/ZandersPiano_artefacts/Release/AU/*.component
+            build/ZandersPiano_artefacts/Release/AAX/*.aaxplugin
           if-no-files-found: warn

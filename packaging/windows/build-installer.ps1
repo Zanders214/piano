@@ -27,16 +27,23 @@ $Version = $Matches[1]
 if ($BuildNumber -gt 0) { $Version = "$Version.$BuildNumber" }
 $OutputName = 'ZandersPiano-Windows-x64-Setup'
 
-# What the Release build made (the Visual Studio generator gives each
-# configuration its own folder, so only Release's is looked in).
+# What the Release build made. Only its folder is looked in: the Visual
+# Studio generator gives every configuration (Debug first) an AAX bundle
+# holding only its desktop.ini. Each bundle holds a file of its own name, so
+# only folders are looked for, and each must have that file.
 $artefacts = Join-Path (Resolve-Path $BuildDir) 'ZandersPiano_artefacts\Release'
 $vst3 = Get-ChildItem $artefacts -Recurse -Directory -Filter 'Zanders Piano.vst3' | Select-Object -First 1
+$aax  = Get-ChildItem $artefacts -Recurse -Directory -Filter 'Zanders Piano.aaxplugin' | Select-Object -First 1
 $exe  = Get-ChildItem $artefacts -Recurse -File -Filter 'Zanders Piano.exe' |
     Where-Object { $_.FullName -match '[\\/]Standalone[\\/]' } | Select-Object -First 1
 if (-not $vst3) { throw "No Zanders Piano.vst3 under $artefacts" }
+if (-not $aax)  { throw "No Zanders Piano.aaxplugin under $artefacts" }
 if (-not $exe)  { throw "No standalone Zanders Piano.exe under $artefacts" }
-$binary = Join-Path $vst3.FullName 'Contents\x86_64-win\Zanders Piano.vst3'
-if (-not (Test-Path $binary -PathType Leaf)) { throw "The bundle has no binary: $binary" }
+foreach ($binary in @(
+        (Join-Path $vst3.FullName 'Contents\x86_64-win\Zanders Piano.vst3'),
+        (Join-Path $aax.FullName 'Contents\x64\Zanders Piano.aaxplugin'))) {
+    if (-not (Test-Path $binary -PathType Leaf)) { throw "The bundle has no binary: $binary" }
+}
 
 function Find-Iscc {
     $onPath = Get-Command 'iscc.exe' -ErrorAction SilentlyContinue
@@ -65,6 +72,7 @@ Write-Host "Building the installer for $Version with $iscc"
 & $iscc /Q `
     "/DAppVersion=$Version" `
     "/DVst3Dir=$($vst3.FullName)" `
+    "/DAaxDir=$($aax.FullName)" `
     "/DStandaloneExe=$($exe.FullName)" `
     "/DOutputDir=$output" `
     "/DOutputName=$OutputName" `
