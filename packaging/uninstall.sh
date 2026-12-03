@@ -28,6 +28,7 @@ SUPPORT="Library/Application Support/Zanders Audio"
 SYSTEM_ITEMS=(
   "Library/Audio/Plug-Ins/VST3/$PRODUCT.vst3"
   "Library/Audio/Plug-Ins/Components/$PRODUCT.component"
+  "Library/Application Support/Avid/Audio/Plug-Ins/$PRODUCT.aaxplugin"
   "Applications/$PRODUCT.app"
   "$SUPPORT/$PRODUCT/Samples"
 )
@@ -39,6 +40,7 @@ USER_ITEMS=(
 RECEIPTS=(
   com.zandersaudio.zanderspiano.vst3
   com.zandersaudio.zanderspiano.au
+  com.zandersaudio.zanderspiano.aax
   com.zandersaudio.zanderspiano.standalone
   com.zandersaudio.zanderspiano.samples
 )

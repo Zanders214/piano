@@ -7,6 +7,7 @@
 #
 #   VST3       -> /Library/Audio/Plug-Ins/VST3
 #   Audio Unit -> /Library/Audio/Plug-Ins/Components
+#   AAX        -> /Library/Application Support/Avid/Audio/Plug-Ins (Pro Tools)
 #   Standalone -> /Applications
 #   Samples    -> /Library/Application Support/Zanders Audio/Zanders Piano/Samples/Salamander
 #
@@ -86,10 +87,11 @@ SAMPLES_SRC="$(cd "$SAMPLES_SRC" && pwd)"
 
 VST3="$REL/VST3/$PRODUCT.vst3"
 AU="$REL/AU/$PRODUCT.component"
+AAX="$REL/AAX/$PRODUCT.aaxplugin"
 APP="$REL/Standalone/$PRODUCT.app"
 
 BINARIES=()
-for b in "$VST3" "$AU" "$APP"; do
+for b in "$VST3" "$AU" "$AAX" "$APP"; do
   if [[ ! -d "$b" ]]; then
     echo "error: missing build artifact: $b" >&2
     echo "       build the Release config first (see README > Building)." >&2
@@ -156,12 +158,13 @@ trap 'rm -rf "$WORK"' EXIT
 COMP="$WORK/components"
 ROOTS="$WORK/roots"
 rm -f "$OUTPUT"
-mkdir -p "$COMP" "$ROOTS/vst3" "$ROOTS/au" "$ROOTS/app" "$ROOTS/samples/Salamander" \
+mkdir -p "$COMP" "$ROOTS/vst3" "$ROOTS/au" "$ROOTS/aax" "$ROOTS/app" "$ROOTS/samples/Salamander" \
          "$WORK/resources" "$(dirname "$OUTPUT")"
 
 echo "==> Staging plug-ins"
 ditto --norsrc "$VST3" "$ROOTS/vst3/$PRODUCT.vst3"
 ditto --norsrc "$AU"   "$ROOTS/au/$PRODUCT.component"
+ditto --norsrc "$AAX"  "$ROOTS/aax/$PRODUCT.aaxplugin"
 ditto --norsrc "$APP"  "$ROOTS/app/$PRODUCT.app"
 
 # The linker signs only the executable inside each bundle, which leaves the AU
@@ -172,7 +175,8 @@ SIGN_ARGS=(--force --deep --sign "$CODESIGN_IDENTITY")
 if [[ "$CODESIGN_IDENTITY" != "-" ]]; then
   SIGN_ARGS+=(--options runtime --timestamp)
 fi
-for b in "$ROOTS/vst3/$PRODUCT.vst3" "$ROOTS/au/$PRODUCT.component" "$ROOTS/app/$PRODUCT.app"; do
+for b in "$ROOTS/vst3/$PRODUCT.vst3" "$ROOTS/au/$PRODUCT.component" "$ROOTS/aax/$PRODUCT.aaxplugin" \
+         "$ROOTS/app/$PRODUCT.app"; do
   xattr -cr "$b"
   codesign "${SIGN_ARGS[@]}" "$b"
   codesign --verify --deep --strict "$b"
@@ -200,9 +204,10 @@ mk_plist () {  # $1 = staging root, $2 = output component plist
 }
 mk_plist "$ROOTS/vst3" "$WORK/vst3.plist"
 mk_plist "$ROOTS/au"   "$WORK/au.plist"
+mk_plist "$ROOTS/aax"  "$WORK/aax.plist"
 mk_plist "$ROOTS/app"  "$WORK/app.plist"
 
-# --- Build the four component packages ----------------------------------------
+# --- Build the five component packages ----------------------------------------
 echo "==> Building component packages"
 pkgbuild --root "$ROOTS/vst3" --component-plist "$WORK/vst3.plist" \
   --identifier "$PKG_BASE.vst3" --version "$PKG_VERSION" --ownership recommended \
@@ -211,6 +216,10 @@ pkgbuild --root "$ROOTS/vst3" --component-plist "$WORK/vst3.plist" \
 pkgbuild --root "$ROOTS/au" --component-plist "$WORK/au.plist" \
   --identifier "$PKG_BASE.au" --version "$PKG_VERSION" --ownership recommended \
   --install-location "/Library/Audio/Plug-Ins/Components" "$COMP/ZandersPiano-AU.pkg"
+
+pkgbuild --root "$ROOTS/aax" --component-plist "$WORK/aax.plist" \
+  --identifier "$PKG_BASE.aax" --version "$PKG_VERSION" --ownership recommended \
+  --install-location "/Library/Application Support/Avid/Audio/Plug-Ins" "$COMP/ZandersPiano-AAX.pkg"
 
 pkgbuild --root "$ROOTS/app" --component-plist "$WORK/app.plist" \
   --identifier "$PKG_BASE.standalone" --version "$PKG_VERSION" --ownership recommended \
@@ -240,6 +249,7 @@ cat > "$WORK/distribution.xml" <<XML
     <choices-outline>
         <line choice="vst3"/>
         <line choice="au"/>
+        <line choice="aax"/>
         <line choice="standalone"/>
         <line choice="samples"/>
     </choices-outline>
@@ -249,6 +259,9 @@ cat > "$WORK/distribution.xml" <<XML
     <choice id="au" title="Audio Unit (AU)" description="Installs to /Library/Audio/Plug-Ins/Components">
         <pkg-ref id="$PKG_BASE.au"/>
     </choice>
+    <choice id="aax" title="AAX Plug-In (Pro Tools)" description="Installs to /Library/Application Support/Avid/Audio/Plug-Ins">
+        <pkg-ref id="$PKG_BASE.aax"/>
+    </choice>
     <choice id="standalone" title="Standalone App" description="Installs to /Applications">
         <pkg-ref id="$PKG_BASE.standalone"/>
     </choice>
@@ -257,6 +270,7 @@ cat > "$WORK/distribution.xml" <<XML
     </choice>
     <pkg-ref id="$PKG_BASE.vst3" version="$PKG_VERSION">ZandersPiano-VST3.pkg</pkg-ref>
     <pkg-ref id="$PKG_BASE.au" version="$PKG_VERSION">ZandersPiano-AU.pkg</pkg-ref>
+    <pkg-ref id="$PKG_BASE.aax" version="$PKG_VERSION">ZandersPiano-AAX.pkg</pkg-ref>
     <pkg-ref id="$PKG_BASE.standalone" version="$PKG_VERSION">ZandersPiano-Standalone.pkg</pkg-ref>
     <pkg-ref id="$PKG_BASE.samples" version="$PKG_VERSION">ZandersPiano-Samples.pkg</pkg-ref>
 </installer-gui-script>
