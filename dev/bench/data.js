@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796265918353,
+  "lastUpdate": 1796314453885,
   "repoUrl": "https://github.com/ZandersAudio/piano",
   "entries": {
     "Zanders Piano DSP": [
@@ -233,6 +233,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "processBlock (sampled)",
             "value": 100966.668,
+            "unit": "ns/block"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "152227414+Zanders214@users.noreply.github.com",
+            "name": "Dennis Zanders",
+            "username": "Zanders214"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e5071cb3e481c4ed89059560f4572b1adb8abc0f",
+          "message": "Merge pull request #12 from ZandersAudio/claude/aax\n\nAdd an AAX plug-in for Pro Tools",
+          "timestamp": "2026-12-03T17:07:07+01:00",
+          "tree_id": "1b588981ecbf860a4c221597c2dc10b6f9e1c165",
+          "url": "https://github.com/ZandersAudio/piano/commit/e5071cb3e481c4ed89059560f4572b1adb8abc0f"
+        },
+        "date": 1796314453358,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "processBlock",
+            "value": 136961.788,
+            "unit": "ns/block"
+          },
+          {
+            "name": "DSP load @48k/512",
+            "value": 1.284,
+            "unit": "%"
+          },
+          {
+            "name": "processBlock (sampled)",
+            "value": 97844.779,
             "unit": "ns/block"
           }
         ]
